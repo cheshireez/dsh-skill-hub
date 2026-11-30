@@ -466,6 +466,8 @@ body:not([data-ds-dark-theme]) .panel {
 .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 190px; padding: 4px; z-index: 30;
   display: flex; flex-direction: column; gap: 2px; background: var(--dsw-alias-bg-layer-1, #fff); color: var(--hub-text);
   border: 0.5px solid var(--hub-border); border-radius: var(--hub-radius-md); box-shadow: 0 12px 40px rgba(0,0,0,.18), 0 2px 8px rgba(0,0,0,.08); }
+/* 面板滚动容器底部装不下时向上弹 —— 方向由 SkillRow 的 shouldOpenMenuUpward 在打开前算好。 */
+.menuUp { top: auto; bottom: calc(100% + 6px); }
 .menuItem { text-align: left; border: none; background: transparent; color: inherit; font: inherit; font-size: var(--hub-fs-13);
   padding: 8px 10px; border-radius: var(--hub-radius-sm); cursor: pointer; }
 .menuItem:hover { background: var(--hub-hover); }

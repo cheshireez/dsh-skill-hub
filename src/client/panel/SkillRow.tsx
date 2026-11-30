@@ -3,7 +3,7 @@
  * disable actions. Shared by the flat list and both grouped views.
  */
 
-import { memo, useState, type JSX } from 'react'
+import { memo, useRef, useState, type JSX } from 'react'
 import type { CatalogSkill, HubConfig } from '../../protocol.ts'
 import type { SkillStatusFilter } from './hooks/useCatalogFlow.ts'
 import { IconTrashOutline16 } from '../icons.tsx'
@@ -36,9 +36,40 @@ export interface SkillRowProps {
   requestDeleteSkill: (name: string) => void
 }
 
+/**
+ * 菜单从按钮下沿往下最多占多少像素：3 项（详情/停用/删除）× 约 32px + 8px 内边距
+ * + 与按钮的 6px 间距，取 132 留点余量。宁可多翻一次，也别只露出半截菜单。
+ */
+const MENU_DROP_SPACE = 132
+
+/**
+ * 菜单默认向下弹，但面板主体（`.panelWide` 是 `overflow-y: auto`）只按自己的底边裁：
+ * 任何一行只要离下沿不足一个菜单高，向下弹的那几项就会被切掉半截。这里就近找那个
+ * 滚动祖先：下方装不下、上方装得下，就改向上弹，让菜单整个留在可视区。找不到滚动
+ * 祖先时退回视口判断。
+ */
+export function shouldOpenMenuUpward(anchor: Element): boolean {
+  const button = anchor.getBoundingClientRect()
+  const needsUpward = (viewTop: number, viewBottom: number): boolean =>
+    viewBottom - button.bottom < MENU_DROP_SPACE && button.top - viewTop >= MENU_DROP_SPACE
+  let el: Element | null = anchor.parentElement
+  while (el !== null) {
+    const { overflowY } = getComputedStyle(el)
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      const box = el.getBoundingClientRect()
+      return needsUpward(box.top, box.bottom)
+    }
+    el = el.parentElement
+  }
+  return needsUpward(0, window.innerHeight)
+}
+
 export function SkillRowImpl(props: SkillRowProps): JSX.Element {
   const { skill, uses, hubConfig, busyNames, editMode, tagBusy, duplicateNames, hideSourceBadge, toggle, openDetail, requestDeleteSkill } = props
   const [menuOpen, setMenuOpen] = useState(false)
+  /** 打开前定好方向，避免先向下渲染再翻上去的跳动。 */
+  const [menuUp, setMenuUp] = useState(false)
+  const menuAnchorRef = useRef<HTMLSpanElement>(null)
   const stat = uses.get(skill.name)
   const count = stat?.count ?? 0
   const lastUsed = stat?.lastUsed
@@ -86,16 +117,20 @@ export function SkillRowImpl(props: SkillRowProps): JSX.Element {
             {skill.modelOverride === true ? <span className={css.badge + ' ' + css.statusLocal} title={tt('row.modelOverrideHint')}>{tt('row.modelOverride')}</span> : null}
           </>
         : <span className={css.badge + ' ' + css.badgeReadonly}>{tt('row.readonly')}</span>}
-      <span className={css.menuAnchor} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMenuOpen(false) }}>
+      <span ref={menuAnchorRef} className={css.menuAnchor} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMenuOpen(false) }}>
         <button
           type='button'
           className={css.opBtn + ' ' + css.moreButton}
           aria-label={tt('row.more')}
           aria-haspopup='menu'
           aria-expanded={menuOpen}
-          onClick={(event) => { event.stopPropagation(); setMenuOpen((open) => !open) }}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (!menuOpen) setMenuUp(menuAnchorRef.current !== null && shouldOpenMenuUpward(menuAnchorRef.current))
+            setMenuOpen((open) => !open)
+          }}
         >⋯</button>
-        {menuOpen ? <div className={css.menu} role='menu'>
+        {menuOpen ? <div className={css.menu + (menuUp ? ' ' + css.menuUp : '')} role='menu'>
           <button type='button' role='menuitem' className={css.menuItem} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); void openDetail(skill.name, skill.workspace) }}>{tt('row.detail')}</button>
           {skill.writable || skill.toggleable === true ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(skill.name) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); void toggle(skill, skill.modelOverride === true) }}>{tt(skill.modelOverride === true ? 'row.enable' : 'row.disable')}</button> : null}
           {skill.writable ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(skill.name) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); requestDeleteSkill(skill.name) }}>{tt('row.delete')}</button> : null}
