@@ -43,7 +43,7 @@ function catalog(skills: CatalogSkill[] = [skill('alpha')], overrides: Partial<C
     skills,
     disabled: [],
     diagnostics: [],
-    announcement: { skills: skills.length, chars: 10, approxTokens: 4, budget: 8000, overBudget: false },
+    announcement: { skills: skills.length, chars: 10, approxTokens: 4, truncated: [] },
     ...overrides,
   }
 }

@@ -1,6 +1,5 @@
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
-// Type-only: pulls the 'skill-invocation' MessageSourceMap augmentation.
-import type {} from '@deepseek-ai/dsh-skill'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEventLike } from './event.ts'
 import { mapConcurrent } from '../concurrency.ts'
 import type { SkillStat, SkillStatsCheckpoint } from '../protocol.ts'
 import type { SessionPersistenceLike, SessionQueryLike } from './persistence.ts'
@@ -22,7 +21,7 @@ export interface InvocationStat {
 }
 
 /** Collect per-skill invocation counts and last-used times from one session. */
-export function countSkillInvocations(events: readonly SessionEvent[]): Map<string, InvocationStat> {
+export function countSkillInvocations(events: readonly SessionEventLike[]): Map<string, InvocationStat> {
   const stats = new Map<string, InvocationStat>()
   const bump = (name: string, time: number): void => {
     if (name === '') return
@@ -35,14 +34,15 @@ export function countSkillInvocations(events: readonly SessionEvent[]): Map<stri
   }
   for (const event of events) {
     if (event.type === 'user/message') {
-      const source = event.data.source
-      if (source.kind === 'skill-invocation') bump(source.name, event.time)
+      // 载荷按需窄化：每个宿主版本自己的事件类型，插件只读它需要的字段。
+      const source = (event.data as { source?: { kind?: unknown; name?: unknown } }).source
+      if (source?.kind === 'skill-invocation' && typeof source.name === 'string') bump(source.name, event.time)
     } else if (event.type === 'tool/call') {
-      const call = event.data
+      const call = event.data as { name?: unknown; arguments?: unknown }
       if (call.name === 'skill') {
         // arguments is the raw JSON string; extract the requested skill name.
         try {
-          const parsed: unknown = JSON.parse(call.arguments)
+          const parsed: unknown = typeof call.arguments === 'string' ? JSON.parse(call.arguments) : undefined
           if (typeof parsed === 'object' && parsed !== null) {
             const name = (parsed as { name?: unknown }).name
             if (typeof name === 'string') bump(name, event.time)
@@ -197,7 +197,7 @@ export async function scanCold(
   nowMs: number,
   windowDays: number,
   liveIds: ReadonlySet<string> = new Set(),
-  readLive: (id: SessionId) => Promise<readonly SessionEvent[] | undefined> = async () => undefined,
+  readLive: (id: SessionId) => Promise<readonly SessionEventLike[] | undefined> = async () => undefined,
 ): Promise<SkillStat[]> {
   const revisions = checkpoint.coldRevisions ?? (checkpoint.coldRevisions = {})
   const totals: Totals = {}
@@ -240,7 +240,7 @@ export async function scanCold(
     if (!seen.has(id)) delete revisions[id] // sessions gone from the listing leave the cache
   }
   for (const id of liveIds) {
-    let events: readonly SessionEvent[] | undefined
+    let events: readonly SessionEventLike[] | undefined
     try {
       events = await readLive(id as unknown as SessionId)
     } catch {

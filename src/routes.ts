@@ -14,6 +14,7 @@
  * 老 `from './routes.ts'`（makeRoutes + SkillHubRouteDeps）保持可用。
  */
 
+import type { IncomingMessage } from 'node:http'
 import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { SKILL_HUB_API_ROOT } from './protocol.ts'
@@ -32,12 +33,45 @@ export type { SkillHubRouteDeps, SkillLookupLike } from './routes/helpers.ts'
 export type { RouteFence } from './routes/http.ts'
 
 /**
+ * The trusting half of a Connection handle, probed at runtime.
+ *
+ * `HostConnectionHandle` is a compile-time view of whichever dsh release the
+ * build resolved, and the host/Origin check it exposes has been renamed twice
+ * (issue #27):
+ *
+ *  - dsh < 0.2.3 — `requestRejection()`: Host/Origin check plus browser
+ *    session, the full `/api` fence (public in the type);
+ *  - dsh 0.2.3 and 0.3 — `isTrustedRequest()`: the Host/Origin check only (a
+ *    private implementation member, so it is *not* in the published type);
+ *  - dsh 0.3 — `admit()` alone, which also requires a registered credential
+ *    provider (dsh 0.3 dropped the shipped browser-session owner), so calling
+ *    it here would turn every panel request into a 401.
+ *
+ * On 0.3 the webserver authorizes each named route itself
+ * (`webserver/authorize` → Host/Origin → credential policy) before the handler
+ * runs, so a handler-level re-check can only be stricter than the GUI around
+ * it — it must never be the thing that closes the panel.
+ */
+interface TrustCapableConnection {
+  requestRejection?: (request: IncomingMessage) => number | undefined
+  isTrustedRequest?: (request: IncomingMessage) => boolean
+}
+
+/** The probing view of whatever `ctx.connection` resolved to. */
+function trustCapable(connection: HostConnectionHandle): TrustCapableConnection {
+  return connection as unknown as TrustCapableConnection
+}
+
+/**
  * Build the family's trust fence from the host's `/api` model.
  *
- * `ctx.connection.requestRejection` is the documented hook for fencing another
- * Web route; with no Connection service (a webserver-only composition, or a
- * unit test) the literal-loopback check stands in, so the fallback is the old
- * behaviour rather than an open route family.
+ * The host's own entry point is used whenever this release still publishes one
+ * (`requestRejection`, then `isTrustedRequest` — see
+ * {@link TrustCapableConnection}); with no Connection service at all (a
+ * webserver-only composition, or a unit test) the literal-loopback check stands
+ * in, so the fallback is the old behaviour rather than an open route family.
+ * On a release that publishes neither — dsh 0.3, whose webserver authorizes
+ * named routes before dispatch — the fence steps aside and says so once.
  *
  * The service is read **per request**, not once at mount: plugins start in
  * composition order, so a one-shot read at `apply()` time would latch the
@@ -46,25 +80,53 @@ export type { RouteFence } from './routes/http.ts'
  * than a transient startup order, so the first miss fires `onMissing` once —
  * without that signal the fallback would silently reproduce issue #17 after
  * any future upstream rename of the service.
+ *
+ * The write half of the protection is independent of this fence: POST routes
+ * still require the panel's `x-dsh-skill-hub-write` marker (unforgeable
+ * cross-site, see `createRoute`).
  * @param read - resolves `ctx.connection`, or `undefined` when absent.
  * @param onMissing - called once, the first time the service reads absent.
+ * @param onUpstreamFence - called once, the first time the service publishes no
+ *   trust entry point; the host's route authorization is the only fence then.
  * @returns the fence every route in this family runs first.
  */
-export function hostTrustFence(read: () => HostConnectionHandle | undefined, onMissing?: () => void): RouteFence {
+export function hostTrustFence(
+  read: () => HostConnectionHandle | undefined,
+  onMissing?: () => void,
+  onUpstreamFence?: () => void,
+): RouteFence {
   let missingReported = false
+  let upstreamReported = false
+  const report = (missing: boolean): void => {
+    if (missing) {
+      if (missingReported) return
+      missingReported = true
+      onMissing?.()
+      return
+    }
+    if (upstreamReported) return
+    upstreamReported = true
+    onUpstreamFence?.()
+  }
   return (request) => {
     const connection = read()
     if (connection === undefined) {
-      if (!missingReported) {
-        missingReported = true
-        onMissing?.()
-      }
+      report(true)
       return loopbackOnlyFence(request)
     }
+    const trust = trustCapable(connection)
     try {
-      return connection.requestRejection(request)
+      // Older releases (0.2.2 and earlier): Host/Origin plus browser session.
+      if (typeof trust.requestRejection === 'function') return trust.requestRejection(request)
+      // 0.2.3 - 0.3: the Host/Origin half only; credentials are the host's job.
+      if (typeof trust.isTrustedRequest === 'function') return trust.isTrustedRequest(request) ? undefined : 403
+      // Neither: the host fences this route family itself before dispatch
+      // (dsh 0.3 authorizes every named route). Rejecting everything here
+      // would be a second, stricter trust model — exactly issue #17.
+      report(false)
+      return undefined
     } catch {
-      // Fail closed: a broken fence must never open file-mutating routes.
+      // Fail closed: a fence that throws must never open file-mutating routes.
       return 403
     }
   }

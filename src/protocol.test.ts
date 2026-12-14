@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ANNOUNCEMENT_CHAR_BUDGET, computeAnnouncementBudget, type CatalogSkill } from './protocol.ts'
+import { CATALOG_DESCRIPTION_MAX_LENGTH, computeAnnouncementBudget, type CatalogSkill } from './protocol.ts'
 
 function skill(overrides: Partial<CatalogSkill> = {}): CatalogSkill {
   return {
@@ -19,8 +19,7 @@ describe('computeAnnouncementBudget', () => {
       skills: 0,
       chars: 0,
       approxTokens: 0,
-      budget: ANNOUNCEMENT_CHAR_BUDGET,
-      overBudget: false,
+      truncated: [],
     })
   })
 
@@ -42,18 +41,48 @@ describe('computeAnnouncementBudget', () => {
     expect(budget.chars).toBe('model-visible'.length)
   })
 
-  it('flags a catalog over the budget', () => {
-    const budget = computeAnnouncementBudget([
-      skill({ name: 'a', description: 'x'.repeat(ANNOUNCEMENT_CHAR_BUDGET) }),
-    ])
-    expect(budget.overBudget).toBe(true)
+  it('does not warn about total volume — dsh lists every skill in full', () => {
+    // The old rule fired whenever the catalog passed 8000 chars; dsh renders
+    // every entry and truncates only individual descriptions, so total volume
+    // is a number to display, not a risk.
+    const many = Array.from({ length: 40 }, (_, index) =>
+      skill({ name: 'skill-' + index, description: 'y'.repeat(400) }))
+    const budget = computeAnnouncementBudget(many)
+    expect(budget.chars).toBeGreaterThan(8000)
+    expect(budget.truncated).toEqual([])
   })
 
-  it('treats exactly the budget as within it', () => {
+  it('flags only the descriptions the host will actually truncate', () => {
     const budget = computeAnnouncementBudget([
-      skill({ name: 'a', description: 'x'.repeat(ANNOUNCEMENT_CHAR_BUDGET - 1) }),
+      skill({ name: 'short', description: 'z'.repeat(CATALOG_DESCRIPTION_MAX_LENGTH) }),
+      skill({ name: 'long', description: 'z'.repeat(CATALOG_DESCRIPTION_MAX_LENGTH + 1) }),
+      skill({ name: 'longer', description: 'z'.repeat(CATALOG_DESCRIPTION_MAX_LENGTH + 50) }),
     ])
-    expect(budget.chars).toBe(ANNOUNCEMENT_CHAR_BUDGET)
-    expect(budget.overBudget).toBe(false)
+    // Exactly at the threshold survives; anything longer is cut and listed
+    // longest-first so the most wasteful description is named first.
+    expect(budget.truncated).toEqual([
+      { name: 'longer', length: CATALOG_DESCRIPTION_MAX_LENGTH + 50 },
+      { name: 'long', length: CATALOG_DESCRIPTION_MAX_LENGTH + 1 },
+    ])
+  })
+
+  it('ignores truncated descriptions on skills the model cannot invoke', () => {
+    const budget = computeAnnouncementBudget([
+      skill({ name: 'hidden', description: 'z'.repeat(900), invocation: { modelInvocable: false, userInvocable: true } }),
+    ])
+    expect(budget.truncated).toEqual([])
+  })
+})
+
+describe('computeAnnouncementBudget deduplication', () => {
+  it('counts a skill once when several workspaces list it', () => {
+    const budget = computeAnnouncementBudget([
+      skill({ name: 'shared', description: 'z'.repeat(900), workspace: '/w1' } as Partial<CatalogSkill>),
+      skill({ name: 'shared', description: 'z'.repeat(900), workspace: '/w2' } as Partial<CatalogSkill>),
+      skill({ name: 'shared', description: 'z'.repeat(900), workspace: '/w3' } as Partial<CatalogSkill>),
+    ])
+    expect(budget.skills).toBe(1)
+    expect(budget.chars).toBe('shared'.length + 900)
+    expect(budget.truncated).toHaveLength(1)
   })
 })

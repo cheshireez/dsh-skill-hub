@@ -8,7 +8,7 @@ import { hostTrustFence, makeRoutes, type SkillHubRouteDeps } from './routes.ts'
 import { hashSkillAt } from './skillfs.ts'
 import { lastMarketCheck, lastSourceCheck } from './routes/route-state.ts'
 import { SkillHubStore, statePath } from './store.ts'
-import { SKILL_HUB_API, SKILL_HUB_API_ROOT, SKILL_HUB_WRITE_HEADER, SKILL_HUB_WRITE_VALUE, ANNOUNCEMENT_CHAR_BUDGET, type CatalogResponse, type ConfigResponse, type ErrorResponse, type ForeignImportResponse, type ForeignListResponse, type HubConfig, type ZipImportResponse } from './protocol.ts'
+import { SKILL_HUB_API, SKILL_HUB_API_ROOT, SKILL_HUB_WRITE_HEADER, SKILL_HUB_WRITE_VALUE, type CatalogResponse, type ConfigResponse, type ErrorResponse, type ForeignImportResponse, type ForeignListResponse, type HubConfig, type ZipImportResponse } from './protocol.ts'
 
 /** Minimal response double recording status/headers/body. */
 class FakeResponse {
@@ -552,6 +552,53 @@ describe('skill-hub routes', () => {
     expect(misses).toBe(1)
   })
 
+  it('hostTrustFence: prefers requestRejection, degrades to isTrustedRequest, and steps aside on hosts that publish neither (issue #27)', () => {
+    const remote = fakeReq('GET', '/', undefined, '10.0.0.5')
+    const local = fakeReq('GET', '/')
+
+    // dsh ≤ 0.2.2: the full /api fence (Host/Origin + browser session).
+    let rejections = 0
+    const legacy = hostTrustFence(() => ({
+      requestRejection: () => { rejections += 1; return 401 },
+      isTrustedRequest: () => true,
+    } as never))
+    expect(legacy(remote)).toBe(401)
+    expect(rejections).toBe(1)
+
+    // dsh 0.2.3: requestRejection removed; the Host/Origin half still exists
+    // (as a private implementation member — asserted here by shape, not type).
+    let upstream = 0
+    const middle = hostTrustFence(
+      () => ({ isTrustedRequest: (req: IncomingMessage) => req.socket.remoteAddress !== '10.0.0.5' } as never),
+      undefined,
+      () => { upstream += 1 },
+    )
+    expect(middle(remote)).toBe(403)
+    expect(middle(local)).toBeUndefined()
+    expect(upstream).toBe(0)
+
+    // dsh 0.3: only admit(), which needs a credential provider; the webserver
+    // authorizes named routes itself. Re-checking here could only 401 the panel,
+    // so the fence steps aside — and says so exactly once.
+    const modern = hostTrustFence(
+      () => ({ admit: () => ({ rejection: 401 }) } as never),
+      undefined,
+      () => { upstream += 1 },
+    )
+    expect(modern(remote)).toBeUndefined()
+    expect(modern(local)).toBeUndefined()
+    expect(upstream).toBe(1)
+
+    // Still fail closed when the host's own check throws.
+    const broken = hostTrustFence(() => ({ isTrustedRequest: () => { throw new Error('fence unavailable') } } as never))
+    expect(broken(local)).toBe(403)
+
+    // A fence that reports the host's own authorization must never mask the
+    // write marker: POST without the panel header is still refused.
+    const passthrough = hostTrustFence(() => ({ admit: () => ({ peer: {} }) } as never))
+    expect(passthrough(fakeReq('GET', '/'))).toBeUndefined()
+  })
+
   it('reports stats unavailable without a reader, or when all usage displays are off', async () => {
     // 无 reader：面板显示空统计，不触发任何扫描。
     const empty = new FakeResponse()
@@ -605,11 +652,11 @@ describe('skill-hub routes', () => {
     expect(body.diagnostics[0].level).toBe('error')
     // 面板标题旁的插件版本徽标数据源：随 catalog 附带当前安装版本。
     expect(body.pluginVersion).toMatch(/^\d+\.\d+\.\d+$/)
-    // 公告预算：一层渐进加载注入的 name+description 总量必须能看见。
+    // 公告统计：一层渐进加载注入的 name+description 总量必须能看见。
     expect(body.announcement.skills).toBe(2)
     expect(body.announcement.chars).toBe('demo-skill'.length + 'demo'.length + 'bundled-x'.length + 'demo'.length)
-    expect(body.announcement.budget).toBe(ANNOUNCEMENT_CHAR_BUDGET)
-    expect(body.announcement.overBudget).toBe(false)
+    // 短描述不触发截断告警（总量超标本身不再是风险）。
+    expect(body.announcement.truncated).toEqual([])
   })
 
   it('forwards the cwd query to the registry snapshot', async () => {

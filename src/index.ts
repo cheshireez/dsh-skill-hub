@@ -16,12 +16,41 @@ import type { SettingsForms, SettingsNamespace, SettingsPathOp } from '@deepseek
 import z from '@deepseek-ai/schemastery'
 // Type-only, for the `ctx.connection` augmentation (the `/api` trust fence).
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-settings'
 import { CONFIG_FIELDS, HUB_CONFIG_DEFAULTS, HUB_ENTRY_ID, HEX_COLOR_RE, resolveHubConfig, type HubConfig } from './protocol.ts'
+
+/**
+ * The slice of the host's `webServer` service the routes need.
+ *
+ * Structural rather than the service class: `ctx.inject` hands back a context
+ * whose `webServer` member is the live service, and this shape is what every
+ * dsh release since 0.1.7 has published.
+ */
+interface WebServerLike {
+  register: (route: WebRoute) => () => void
+}
+
+/**
+ * Normalize what `ctx.inject()` hands back across Cordis generations.
+ *
+ * Older hosts return a plain disposer. Cordis 4.1 (dsh 0.2.2-rc.5) returns the
+ * injected fiber instead, and its `dispose()` unloads asynchronously — the
+ * route disposers inside its effects run on a later tick. Treating that fiber
+ * as a function was a fatal load failure (`disposeRoutes is not a function`)
+ * on the first sync after a settings write.
+ */
+function toDisposer(candidate: unknown): () => void | Promise<void> {
+  if (typeof candidate === 'function') return candidate as () => void
+  const fiber = candidate as { dispose?: () => Promise<void> } | null | undefined
+  if (fiber !== null && fiber !== undefined && typeof fiber.dispose === 'function') {
+    return () => fiber.dispose!()
+  }
+  return () => {}
+}
 import { SkillHubProvider } from './provider.ts'
 import { hostTrustFence, makeRoutes } from './routes.ts'
 import { createSkillStatsReader, asPersistenceSeam, type SessionPersistenceLike, type SessionQueryLike, type SkillStatsReader } from './stats.ts'
@@ -43,7 +72,10 @@ export const name = 'skill-hub'
  * sit in `pending (waiting for service: webServer)` forever in the headless /
  * acp / sdk profiles, and the host reports `1 entry did not activate` — on a
  * bare `dsh-base` profile that escalates to `plugin tree failed to load`.
- * HTTP routes are registered conditionally instead (see the routes effect).
+ * HTTP routes register through an optional `ctx.inject(['webServer'])` instead
+ * (see the routes effect): the callback fires when the service appears, so a
+ * non-web profile boots normally *and* a web profile registers even when the
+ * plugin fiber resolves before the web layer.
  */
 export const inject = ['skills', 'systemPrompt']
 
@@ -296,7 +328,9 @@ export function apply(ctx: Context, config?: Config): void {
   const settingsOf = (): SettingsForms | undefined => ctx.get('settings') as SettingsForms | undefined
 
   const store = new SkillHubStore()
-  let disposeRoutes: (() => void) | undefined
+  let disposeRoutes: (() => void | Promise<void>) | undefined
+  /** Sync generation for the route family: a teardown continuation from a superseded sync must not mount. */
+  let routesGeneration = 0
   let disposeSection: (() => void) | undefined
   // The hub's own provider contributes user/project skills to the registry's
   // GLOBAL layer — the web app deliberately keeps that layer empty (presets
@@ -446,47 +480,72 @@ export function apply(ctx: Context, config?: Config): void {
       }, 'dsh-skill-hub: agent providers')
     }
     ctx.logger.info(`[dsh-skill-hub] surfaces synced: enabled=${value.enabled} announceToAgent=${value.announceToAgent}`)
-    if (disposeRoutes !== undefined) {
-      disposeRoutes()
-      disposeRoutes = undefined
-    }
-    disposeRoutes = ctx.effect(
-      () => {
-        // A non-web profile has no HTTP surface at all. Skipping here keeps the
-        // plugin activated (skills provider + dots still work) instead of
-        // blocking the whole boot on a service that can never arrive.
-        const webServer = ctx.get('webServer')
-        if (webServer === undefined) {
-          logInfo('[dsh-skill-hub] webServer absent — HTTP routes skipped (non-web profile)')
-          return () => {}
-        }
-        const disposers = makeRoutes({
-          skills: ctx.skills,
-          store,
-          // The host's own `/api` trust fence (loopback ∪ bind address ∪
-          // --trusted-host ∪ browser session). Read per request: Connection
-          // may be provided after this plugin starts, and a one-shot read here
-          // would latch the literal-loopback fallback for the whole process.
-          // A *persistent* absence means the upstream composition changed —
-          // say so once instead of silently re-creating issue #17.
-          fence: hostTrustFence(
-            () => ctx.get('connection'),
-            () => ctx.logger.warn('[dsh-skill-hub] Connection service absent: routes fall back to literal-loopback; reverse-proxy deployments will 403 until it mounts'),
-          ),
-          invalidate: () => {
-            for (const control of providerControls) control.invalidate()
+    // Routes wait for `webServer` instead of probing it once. A one-shot
+    // `ctx.get('webServer')` latched "absent" whenever this plugin's fiber
+    // resolved before the web layer — dsh 0.3 boots that way — and the routes
+    // then never came up for the life of the process. `ctx.inject` fires the
+    // callback when the service appears and keeps a non-web profile's boot
+    // unblocked (the callback simply never runs there).
+    const mountRoutes = (): void => {
+      disposeRoutes = toDisposer(ctx.inject(['webServer'] as unknown as ['skills'], (sctx) => {
+        const webServer = (sctx as unknown as { webServer?: WebServerLike }).webServer
+        if (webServer === undefined) return
+        sctx.effect(
+          () => {
+            const disposers = makeRoutes({
+              skills: ctx.skills,
+              store,
+              // The host's own `/api` trust fence (loopback ∪ bind address ∪
+              // --trusted-host ∪ browser session). Read per request: Connection
+              // may be provided after this plugin starts, and a one-shot read here
+              // would latch the literal-loopback fallback for the whole process.
+              // A *persistent* absence means the upstream composition changed —
+              // say so once instead of silently re-creating issue #17.
+              fence: hostTrustFence(
+                () => ctx.get('connection'),
+                () => ctx.logger.warn('[dsh-skill-hub] Connection service absent: routes fall back to literal-loopback; reverse-proxy deployments will 403 until it mounts'),
+                () => ctx.logger.info('[dsh-skill-hub] Connection publishes no trust entry point: routes rely on the host\'s own per-route authorization (dsh 0.3+)'),
+              ),
+              invalidate: () => {
+                for (const control of providerControls) control.invalidate()
+              },
+              stats,
+              config: current,
+              saved,
+              updateConfig,
+            }).map((route) => webServer.register(route))
+            logInfo(`[dsh-skill-hub] routes registered: ${disposers.length}`)
+            return () => {
+              for (const dispose of disposers) dispose()
+            }
           },
-          stats,
-          config: current,
-          saved,
-          updateConfig,
-        }).map((route) => webServer.register(route))
-        return () => {
-          for (const dispose of disposers) dispose()
-        }
-      },
-      'dsh-skill-hub: routes',
-    )
+          'dsh-skill-hub: routes',
+        )
+      }))
+    }
+    const generation = ++routesGeneration
+    let teardown: Promise<void> | undefined
+    if (disposeRoutes !== undefined) {
+      const previous = disposeRoutes
+      disposeRoutes = undefined
+      try {
+        const outcome = previous()
+        if (outcome !== undefined) teardown = outcome
+      } catch (error) {
+        logWarn('[dsh-skill-hub] routes teardown failed', error)
+      }
+    }
+    if (teardown === undefined) {
+      mountRoutes()
+    } else {
+      // Cordis 4.1 disposes the injected fiber asynchronously: the old route
+      // disposers run on a later tick. Mounting before they do trips the
+      // host's duplicate-path guard, so remount after the old family is gone.
+      void teardown.then(() => {
+        if (generation === routesGeneration && mounted()) mountRoutes()
+      }, (error: unknown) => logWarn('[dsh-skill-hub] routes teardown failed', error))
+        .catch((error: unknown) => logWarn('[dsh-skill-hub] routes remount failed', error))
+    }
   }
 
   // Initial registration from the composition entry. Later changes — the

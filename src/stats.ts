@@ -44,7 +44,8 @@
  * instead of up to a day later.
  */
 
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEventLike } from './stats/event.ts'
 import type { SkillStat, SkillStatsCheckpoint } from './protocol.ts'
 import type { SessionPersistenceLike, SessionQueryLike } from './stats/persistence.ts'
 import { scan, scanCold, STATS_TTL_SCAN_FACTOR } from './stats/scan.ts'
@@ -92,7 +93,7 @@ export interface SkillStatsReaderOptions {
   /** Live session ids (usually 0-2) read through the query seam, not the cache. */
   listLiveIds?: () => Promise<readonly SessionId[]>
   /** Full current log of one live session; undefined skips it for this scan. */
-  readLiveSession?: (id: SessionId) => Promise<{ events: SessionEvent[] } | undefined>
+  readLiveSession?: (id: SessionId) => Promise<{ events: SessionEventLike[] } | undefined>
 }
 
 /**

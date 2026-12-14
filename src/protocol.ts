@@ -22,6 +22,7 @@ export type {
   DisabledSkill,
   DiagnosticEntry,
   AnnouncementBudget,
+  TruncatedSkill,
   DiagnosticFixRequest,
   DiagnosticFixResponse,
   CatalogResponse,
@@ -36,7 +37,7 @@ export type {
   CreateRequest,
   CreateResponse,
 } from './protocol/catalog.ts'
-export { ANNOUNCEMENT_CHAR_BUDGET, computeAnnouncementBudget } from './protocol/catalog.ts'
+export { CATALOG_DESCRIPTION_MAX_LENGTH, computeAnnouncementBudget } from './protocol/catalog.ts'
 export type { SkillStat, StatsResponse, SkillStatsCheckpoint } from './protocol/stats.ts'
 export type { ErrorResponse, HubConfig, HubSettingsValue, RedactedHubConfig, ConfigResponse, ConfigRequest } from './protocol/config.ts'
 export { HUB_CONFIG_DEFAULTS, HUB_ENTRY_ID, HEX_COLOR_RE, GITHUB_TOKEN_RE, CONFIG_FIELDS, CONFIG_FIELD_TYPES, resolveHubConfig, redactGithubToken, type ConfigField } from './protocol/config.ts'

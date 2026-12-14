@@ -1,9 +1,10 @@
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEventLike } from './event.ts'
 
 /** Narrow structural view of the session-query service (kept loose for tests). */
 export interface SessionQueryLike {
   listSessions(signal?: AbortSignal): Promise<Array<{ header: { id: SessionId; createdAt?: number } }>>
-  readSession(id: SessionId): Promise<{ events: SessionEvent[] }>
+  readSession(id: SessionId): Promise<{ events: SessionEventLike[] }>
 }
 
 /**
@@ -20,7 +21,7 @@ export interface ColdSessionSnapshot {
 
 /** One read handle over a stored session log (always closed after counting). */
 export interface ColdSessionHandle {
-  read(): Promise<{ events: SessionEvent[] }>
+  read(): Promise<{ events: SessionEventLike[] }>
   close(): Promise<void> | void
 }
 
@@ -76,7 +77,7 @@ export function asPersistenceSeam(service: unknown): SessionPersistenceLike | un
           const out = await readFn(0, undefined)
           const events = (out as { events?: unknown } | null)?.events
           if (!Array.isArray(events)) throw new Error('persistence read shape mismatch')
-          return { events: events as SessionEvent[] }
+          return { events: events as SessionEventLike[] }
         },
         close: () => closeFn(),
       }

@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import { IconSkillOutline16 } from '../icons.tsx'
 import type { SkillHubApi } from '../api.ts'
 import { errorMessage, tt } from '../helpers.ts'
+import { CATALOG_DESCRIPTION_MAX_LENGTH } from '../../protocol.ts'
 import { filterBySource, isProjectSource, PRIVATE_SOURCE, type SortKey } from '../grouping.ts'
 import { dotStyle } from './format.ts'
 import { SkillDetailView } from './SkillDetailView.tsx'
@@ -463,11 +464,22 @@ export function SkillHubPanel(props: SkillHubPanelProps): React.JSX.Element {
           {tab === 'general' && generalView === 'scene' ? <ScenesView hub={hub} scope='general' /> : null}
           {tab === 'workspace' ? <WorkspaceView hub={hub} /> : null}
 
+          {/* 占用数字只做展示；告警只针对 dsh 真正会截断的描述（绝对风险），
+              「总量超 8000」在本宿主上恒为误报，已不再报。 */}
           {catalog.announcement !== undefined && catalog.announcement.skills > 0 ? (
-            <p className={css.metaLine} title={tt('panel.announcementHint', { budget: catalog.announcement.budget })}>
+            <p className={css.metaLine} title={tt('panel.announcementHint', { max: CATALOG_DESCRIPTION_MAX_LENGTH })}>
               {tt('panel.announcement', { chars: catalog.announcement.chars, tokens: catalog.announcement.approxTokens, skills: catalog.announcement.skills })}
-              {catalog.announcement.overBudget
-                ? <span className={css.formErrorText}> {tt('panel.announcementOver', { budget: catalog.announcement.budget })}</span>
+              {catalog.announcement.truncated.length > 0
+                ? (
+                  <span className={css.formErrorText}>
+                    {' '}
+                    {tt('panel.announcementTruncated', {
+                      count: catalog.announcement.truncated.length,
+                      max: CATALOG_DESCRIPTION_MAX_LENGTH,
+                      names: catalog.announcement.truncated.map((entry) => entry.name).join('、'),
+                    })}
+                  </span>
+                  )
                 : null}
             </p>
           ) : null}

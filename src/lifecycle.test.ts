@@ -42,7 +42,7 @@ function fakeAgent(id: string) {
 }
 
 /** Minimal context double: records what the plugin registers, exposes a controllable fiber. */
-function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[] } = {}) {
+function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[]; webServerReady?: boolean; asyncInject?: boolean; sessionQuery?: unknown } = {}) {
   const sections: string[] = []
   const routes: string[] = []
   const warns: string[] = []
@@ -51,19 +51,43 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[] } = {}) {
   const fiber: { uid: number | null } = { uid: 1 }
   /** Disposers of every `ctx.effect` body, released by `unload()` in reverse order. */
   const effects: Array<() => void> = []
-  /** The HTTP surface is read through `ctx.get('webServer')` now, not injected. */
   const webServer = {
     register: (route: { path: string }) => {
+      // The real host rejects a second owner for a path (dsh-host-webserver).
+      if (routes.includes(route.path)) throw new Error(`webserver: duplicate route "${route.path}"`)
       routes.push(route.path)
-      return () => {}
+      return () => {
+        const index = routes.indexOf(route.path)
+        if (index !== -1) routes.splice(index, 1)
+      }
     },
+  }
+  /** Whether the web layer has mounted yet; `webServerReady: false` models dsh 0.3's boot order. */
+  let webServerReady = options.webServerReady !== false
+  /** Inject callbacks still waiting on a service, released by `releaseInjected()`. */
+  const queued: Array<{ names: string[]; run: (context: unknown) => void }> = []
+  /** One injected child context plus the effects registered through it. */
+  const makeChild = () => {
+    const childEffects: Array<() => void> = []
+    const build = () => ({
+      get: context.get,
+      effect: (body: () => unknown) => {
+        const dispose = context.effect(body)
+        childEffects.push(dispose)
+        return dispose
+      },
+      inject: context.inject,
+      ...(webServerReady ? { webServer } : {}),
+      ...(options.sessionQuery !== undefined ? { sessionQuery: options.sessionQuery } : {}),
+    })
+    return { child: build, childEffects }
   }
   const context = {
     fiber,
     logger: { info: () => {}, warn: (message: string) => { warns.push(message) } },
-    /** Only `webServer` and `agents` resolve; settings and Connection stay absent so every optional path degrades. */
+    /** Only `webServer`, `agents` and an optional `sessionQuery` resolve; settings and Connection stay absent so every optional path degrades. */
     get: (name: string) =>
-      name === 'webServer' ? webServer : name === 'agents' ? { list: () => options.agents ?? [] } : undefined,
+      name === 'webServer' ? (webServerReady ? webServer : undefined) : name === 'agents' ? { list: () => options.agents ?? [] } : name === 'sessionQuery' ? options.sessionQuery : undefined,
     on: (event: string, listener: (payload: unknown) => void) => {
       listeners.set(event, [...(listeners.get(event) ?? []), listener])
       return () => {}
@@ -79,7 +103,7 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[] } = {}) {
         return () => {}
       },
     },
-    webServer,
+    ...(webServerReady ? { webServer } : {}),
     effect: (body: () => unknown) => {
       const produced = body()
       const dispose = () => {
@@ -91,15 +115,64 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[] } = {}) {
       effects.push(dispose)
       return dispose
     },
-    inject: (_names: unknown, run: (child: unknown) => void) => { injected.push(run) },
+    /**
+     * Cordis semantics: the callback runs once every named service resolves.
+     * `webServer` is already provided here, so that callback fires immediately;
+     * `sessionQuery` arrives later and stays queued in `injected` until a test
+     * releases it. Recording every callback keeps both views inspectable.
+     *
+     * `asyncInject: true` models Cordis 4.1 (dsh 0.2.2-rc.5): the return value
+     * is an injected Fiber whose `dispose()` releases its effects on a later
+     * tick, not the synchronous disposer older hosts hand back.
+     */
+    inject: (names: unknown, run: (child: unknown) => void) => {
+      const { child, childEffects } = makeChild()
+      const waiting = (names as string[]).some((name) => name === 'webServer' && !webServerReady)
+      if (waiting) queued.push({ names: names as string[], run })
+      else run(child())
+      ;(child as unknown as { names: string[] }).names = names as string[]
+      injected.push(child)
+      if (options.asyncInject === true) {
+        return {
+          dispose: async () => {
+            await Promise.resolve()
+            // Pop as we go: a disposer removes itself from the host's list,
+            // not this one, so a plain read loop would never terminate.
+            while (childEffects.length > 0) childEffects.pop()!()
+          },
+        }
+      }
+      return () => {}
+    },
   }
+  /** Mount the web layer: later `get` calls see it and its inject callbacks fire. */
+  const provideWebServer = () => {
+    webServerReady = true
+    context.webServer = webServer as never
+  }
+  /** Fire the queued inject callbacks whose service just mounted, handing each its context. */
+  const releaseInjected = () =>
+    queued
+      .splice(0)
+      .filter((waiter) => waiter.names.includes('webServer'))
+      .map((waiter) => () => waiter.run(makeChild().child()))
   /** Tear the fiber down: mark it inactive and release its effects newest-first, like Cordis. */
   const unload = () => {
     fiber.uid = null
     // Ask each disposer in turn — it removes itself from `effects`.
     while (effects.length > 0) effects[effects.length - 1]!()
   }
-  return { context, sections, routes, fiber, injected, unload, warns }
+  return { context, sections, routes, fiber, injected, unload, warns, provideWebServer, releaseInjected }
+}
+
+/** Poll `predicate` until it holds or `timeoutMs` elapses; true when it held. */
+async function waitFor(predicate: () => boolean, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return predicate()
 }
 
 /** The session-query seam the stats wiring accepts. */
@@ -130,6 +203,47 @@ describe('plugin lifecycle (issues #19, #24)', () => {
     expect(host.routes).toContain('/api/skill-hub/catalog')
   })
 
+  it('replaces the route family across an asynchronous Fiber teardown (Cordis 4.1)', async () => {
+    // dsh 0.2.2-rc.5 ships Cordis 4.1: ctx.inject() returns the injected fiber
+    // whose dispose() releases its effects on a later tick, not the synchronous
+    // disposer older hosts return. Treating that fiber as a function aborted
+    // the whole plugin entry ("disposeRoutes is not a function"); mounting
+    // before the teardown finishes instead trips the host's duplicate-path
+    // guard, so the remount must wait for the old family to go away.
+    const host = fakeHost({ asyncInject: true, sessionQuery: queryStub })
+    apply(host.context as never, undefined)
+    expect(host.routes).toContain('/api/skill-hub/catalog')
+    const mounted = host.routes.length
+
+    // wireStats() settles and re-enters sync(): one teardown, then one remount.
+    // Wait for the remount instead of sleeping a fixed 100 ms — the async
+    // teardown spans several microtask ticks, and a fixed sleep flakes under
+    // load (seen once in CI-shaped parallel runs).
+    const settled = await waitFor(() => host.routes.length === mounted && host.routes.includes('/api/skill-hub/catalog'), 2000)
+    expect(settled).toBe(true)
+    expect(host.routes).toContain('/api/skill-hub/catalog')
+    expect(host.routes.length).toBe(mounted)
+    expect(host.warns.some((line) => line.includes('routes teardown failed'))).toBe(false)
+  })
+
+  it('registers the route family when webServer mounts after the plugin fiber (dsh 0.3 boot order)', async () => {
+    // dsh 0.3's desktop composition resolves profile plugin rows before the
+    // web layer. A one-shot `ctx.get('webServer')` read "absent" there and the
+    // routes never came up — every /api/skill-hub/* request then failed and
+    // the settings panel rendered empty. The registration must follow the
+    // service instead of sampling it once.
+    const host = fakeHost({ webServerReady: false })
+    apply(host.context as never, undefined)
+    expect(host.routes).toEqual([])
+
+    // The web layer mounts: Cordis fires the queued inject callbacks.
+    host.provideWebServer()
+    for (const run of host.releaseInjected()) run()
+
+    expect(host.routes).toContain('/api/skill-hub/catalog')
+    expect(host.routes.length).toBeGreaterThan(1)
+  })
+
   it('drops a late stats continuation instead of syncing on an inactive context', async () => {
     const host = fakeHost()
     apply(host.context as never, undefined)
@@ -138,8 +252,11 @@ describe('plugin lifecycle (issues #19, #24)', () => {
     // The session-query service arrives: wireStats() starts an async build that
     // first awaits the persisted scan checkpoint. The nested persistence probe
     // is left unmounted (the child `inject` never calls back).
-    expect(host.injected).toHaveLength(1)
-    host.injected[0]!({ sessionQuery: queryStub, inject: () => {} })
+    // The route registration also waits on `webServer`, which this host has —
+    // only the stats seam stays queued here.
+    const statsSeam = host.injected.filter((entry) => (entry as unknown as { names: string[] }).names.includes('sessionQuery'))
+    expect(statsSeam).toHaveLength(1)
+    statsSeam[0]!({ sessionQuery: queryStub, inject: () => {} })
 
     // A config rewrite (or disable) unloads the fiber while that await is in
     // flight — the exact window issue #19 aborted on.

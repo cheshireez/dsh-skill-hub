@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@deepseek-ai/*": [
+        "./.dsh-next/node_modules/@deepseek-ai/*",
+        "./node_modules/@deepseek-ai/*"
+      ],
+      "react": [
+        "./node_modules/@types/react"
+      ],
+      "react-dom": [
+        "./node_modules/@types/react-dom"
+      ]
+    }
+  },
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "src/client/plugin-manager-contract.ts"
+  ],
+  "extends": "./tsconfig.json"
+}

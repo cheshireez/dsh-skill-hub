@@ -89,9 +89,12 @@ export interface DiagnosticEntry {
 }
 
 /**
- * 技能目录在 system prompt 里占用的公告预算。渐进加载的第一层只放
- * name + description，但技能多了这一层本身就会顶到客户端的上限而被截断，
- * 表现为「装了却不触发」—— 面板必须能看见这个数字。
+ * 技能目录在 system prompt 里的占用统计，外加一项**只针对真实截断**的告警。
+ *
+ * 早期版本按 Codex 的 8000 字符硬上限报警（超过就当尾部条目会丢）。dsh 没有
+ * 这条规则：`@deepseek-ai/dsh-tool-skill` 全量渲染每一条技能，只在**单条描述**
+ * 超过 `catalogDescriptionMaxLength`（默认 500）时截断。因此「总量超标」在
+ * dsh 上恒为误报，面板只报绝对风险：哪条描述真的会被截掉。
  */
 export interface AnnouncementBudget {
   /** 参与公告的技能数（已启用且 modelInvocable）。 */
@@ -100,37 +103,57 @@ export interface AnnouncementBudget {
   chars: number
   /** 粗略 token 估算（按 3 字符/token）。 */
   approxTokens: number
-  /** 建议预算（字符），超出即 overBudget。 */
-  budget: number
-  overBudget: boolean
+  /**
+   * 描述会被宿主截断的技能（绝对风险，按超出字符数降序）。
+   * 空数组表示没有任何技能受截断影响。
+   */
+  truncated: TruncatedSkill[]
+}
+
+/** 单条描述被截断的技能。 */
+export interface TruncatedSkill {
+  name: string
+  /** 该技能描述的原始字符数（超过阈值才会出现在这里）。 */
+  length: number
 }
 
 /**
- * 技能目录的建议字符预算。取 8000：这是 Codex 在上下文窗口未知时对初始
- * 技能清单的硬上限，也是目前公开客户端里最保守的一档。超出后尾部条目会被
- * 静默丢弃（技能看起来装了，实际不触发）。
+ * dsh 技能清单对单条描述的截断阈值（`@deepseek-ai/dsh-tool-skill` 的
+ * `catalogDescriptionMaxLength` 默认值）。该配置是宿主插件内部的闭包变量，
+ * 插件侧读不到，所以这里按默认值保守假设：宿主调大阈值时这里可能漏报，
+ * 但绝不会误报。
  */
-export const ANNOUNCEMENT_CHAR_BUDGET = 8000
+export const CATALOG_DESCRIPTION_MAX_LENGTH = 500
 
 /**
- * 按「已启用且模型可调用」的技能估算公告成本。只统计一层渐进加载真正注入的
- * 字段（name + description + whenToUse），不含正文 —— 正文是激活后才载入的，
- * 不占常驻预算。
+ * 按「已启用且模型可调用」的技能统计公告占用，并挑出真正会被截断的描述。
+ *
+ * 只统计一层渐进加载真正注入的字段（name + description + whenToUse），不含
+ * 正文 —— 正文是激活后才载入的，不占常驻预算。字符数与 token 数只做展示，
+ * 不参与任何告警判定。
  */
 export function computeAnnouncementBudget(skills: readonly CatalogSkill[]): AnnouncementBudget {
-  let chars = 0
-  let count = 0
+  // 同一个技能会在多个工作区下各出现一次（catalog 按 logicalKey 建键），
+  // 但 system prompt 里只列一遍 —— 按名字合并，否则计数与列表都会成倍放大。
+  const byName = new Map<string, CatalogSkill>()
   for (const skill of skills) {
     if (!skill.invocation.modelInvocable) continue
-    count += 1
-    chars += skill.name.length + skill.description.length + (skill.whenToUse?.length ?? 0)
+    if (!byName.has(skill.name)) byName.set(skill.name, skill)
   }
+  let chars = 0
+  const truncated: TruncatedSkill[] = []
+  for (const skill of byName.values()) {
+    chars += skill.name.length + skill.description.length + (skill.whenToUse?.length ?? 0)
+    if (skill.description.length > CATALOG_DESCRIPTION_MAX_LENGTH) {
+      truncated.push({ name: skill.name, length: skill.description.length })
+    }
+  }
+  truncated.sort((a, b) => b.length - a.length)
   return {
-    skills: count,
+    skills: byName.size,
     chars,
     approxTokens: Math.ceil(chars / 3),
-    budget: ANNOUNCEMENT_CHAR_BUDGET,
-    overBudget: chars > ANNOUNCEMENT_CHAR_BUDGET,
+    truncated,
   }
 }
 

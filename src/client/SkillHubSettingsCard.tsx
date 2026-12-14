@@ -10,7 +10,7 @@
 
 import { useEffect, useState, type ReactElement } from 'react'
 import type { SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, SlotInjectFace } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UpdateApplyResponse, UpdateCheckResponse } from '../protocol.ts'
 import { SkillHubApi } from './api.ts'
 import { errorMessage, tt } from './helpers.ts'
@@ -58,9 +58,19 @@ export interface SkillHubSettingsCardFace {
   resetField: (field: string) => void
 }
 
-/** Props the slot renderer binds (locale copy + injected form actions). */
+/**
+ * Props the slot renderer binds (locale copy + injected form actions).
+ *
+ * Composed from public slot types instead of `PropsRuntime<'plugins.bundle.config'>`: that
+ * slot key is published by `@deepseek-ai/dsh-client-ui-plugin-manager`, which dsh 0.3 removed,
+ * so naming it fails the 0.3 typecheck. On hosts that still ship the plugin manager the slot
+ * declares a global scope and no `owner`/`inject` keys, so `PropsRuntime` reduces to exactly
+ * this composition; on 0.3 the card reads the same injected hooks share.
+ */
 export type SkillHubSettingsCardProps =
-  PropsRuntime<'plugins.bundle.config'> & PropsLocale<'dsh-skill-hub'> & InjectFace<SkillHubSettingsCardFace>
+  PropsLocale<'dsh-skill-hub'>
+  & InjectFace<SkillHubSettingsCardFace>
+  & SlotInjectFace<SkillHubSettingsCardFace>
 
 /** Bridges the hub's config scope onto the card's staged form. */
 export class SkillHubSettingsCardController {

@@ -24,7 +24,9 @@ dsh plugin --profile web add dsh-skill-hub
 # restart dsh web → Settings → Skills Hub → Market → scan → import
 ```
 
-Requires `Node ^22.19 || >=24` + dsh web `>=0.1.7-alpha.1 <0.3`. dsh `0.2.2` and later require `Node >=24.9`.
+Requires `Node ^22.19 || >=24` + dsh web `>=0.1.7-alpha.1 <0.4`. dsh `0.2.2` and later require `Node >=24.9`.
+
+dsh 0.3 support (typechecked against `0.3.0-rc.1`): the `/api` trust fence picks whichever entry point the host publishes — `requestRejection` up to 0.2.2, `isTrustedRequest` on 0.2.3, and nothing of its own on 0.3, where the host authorizes every named route before dispatch. dsh 0.3 removed the Plugins manager and its `plugins.bundle.config` slot, so the configuration card no longer appears there; on 0.3 the hub panel's own configuration entry (top of **Settings → Skills Hub**) is the way in.
 
 Two surfaces — the hub panel lives at **Settings → Skills Hub**, and this plugin's own configuration card sits on the plugin's page in the **Plugins manager** (sidebar → 插件 → dsh-skill-hub). The card is registered by the plugin itself into the `plugins.bundle.config` slot — dsh has no auto-generated config page — and covers the master switch, announce-to-agent, dot colors, usage display and the stats window/interval.
 
