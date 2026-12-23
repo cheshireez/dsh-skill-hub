@@ -30,6 +30,8 @@ import {
   type MarketStatsResponse,
   type MarketSyncRequest,
   type MarketSyncResponse,
+  type NoteRequest,
+  type NoteResponse,
   type RepoDiscoverResponse,
   type RepoImportCancelResponse,
   type RepoImportProgressResponse,
@@ -223,6 +225,11 @@ export class SkillHubApi {
   /** Move one writable skill into the restorable trash. */
   deleteSkill(name: string): Promise<SkillDeleteResponse> {
     return this.post<SkillDeleteResponse>(SKILL_HUB_API.skillDelete, { name } satisfies SkillDeleteRequest)
+  }
+
+  /** Save one skill's personal hub-only note (empty string clears it). */
+  setNote(name: string, note: string): Promise<NoteResponse> {
+    return this.post<NoteResponse>(SKILL_HUB_API.note, { name, note } satisfies NoteRequest)
   }
 
   /** Toggle one skill; resolves with the fresh catalog from the route. */

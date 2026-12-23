@@ -330,6 +330,22 @@ describe('hydrateMigratedState — 数组字段', () => {
     expect(state.marketSources).toEqual([])
     expect(state.trashByPath.size).toBe(0)
   })
+
+  it('hydrates firstSeen as a numeric map and drops corrupt entries', () => {
+    const state = hydrateMigratedState(doc({
+      firstSeen: { good: 100, zero: 0, negative: -5, text: 'x', nil: null },
+    }))
+    expect(Object.fromEntries(state.firstSeen)).toEqual({ good: 100 })
+    expect(hydrateMigratedState(doc({ firstSeen: ['bad'] })).firstSeen.size).toBe(0)
+  })
+
+  it('hydrates notes, trimming text and dropping blank or non-string entries', () => {
+    const state = hydrateMigratedState(doc({
+      notes: { good: '  note text  ', blank: '   ', bad: 42, nil: null },
+    }))
+    expect(Object.fromEntries(state.notes)).toEqual({ good: 'note text' })
+    expect(hydrateMigratedState(doc({ notes: ['bad'] })).notes.size).toBe(0)
+  })
 })
 
 describe('migrateStore', () => {

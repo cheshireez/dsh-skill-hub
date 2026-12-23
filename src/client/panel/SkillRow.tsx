@@ -97,6 +97,7 @@ export function SkillRowImpl(props: SkillRowProps): JSX.Element {
           {count > 0 && hubConfig?.showUseCount !== false ? <span className={css.useCount}>{count}</span> : null}
           {dot}
           {isDuplicate ? <span className={css.badge + ' ' + css.statusError} title={tt('row.duplicateHint')}>{tt('row.duplicate')}</span> : null}
+          {skill.note !== undefined ? <span className={css.badge + ' ' + css.badgeNote} title={skill.note}>{tt('row.note')}</span> : null}
           {lastUsed !== undefined && hubConfig?.showUseTime !== false ? <span className={css.useTime}>{relativeTimeText(lastUsed)}</span> : null}
         </div>
           <div className={css.rowDesc} title={skill.description}>{skill.shortDescription ?? skill.description}</div>

@@ -122,6 +122,8 @@ export async function buildCatalog(deps: SkillHubRouteDeps, cwd?: string): Promi
   }
   const disabled = await deps.store.listDisabled()
   const overridden = new Set(await deps.store.listInvocationOverrides())
+  // 个人备注只随目录一起下发用于展示（不进系统提示词，也不参与公告预算）。
+  const notes = await deps.store.listNotes()
   const byName = byKey
   // Disabled records are user intent (a paused local skill), not another
   // active identity. A disabled sidecar can coexist with an active copy from
@@ -151,6 +153,27 @@ export async function buildCatalog(deps: SkillHubRouteDeps, cwd?: string): Promi
       }
     }
   }))
+  // 首次出现时间：sidecar 里已有的值优先（文件被复制/重装换了 birthtime 也不变）；
+  // 第一次见到的技能以文件创建时间为初值（拿不到就用当前时间），并立即落盘。
+  const firstSeen: Record<string, number> = await deps.store.listFirstSeen()
+  const now = Date.now()
+  const unseen: Array<{ name: string; at: number }> = []
+  const queued = new Set<string>()
+  for (const [logicalKey, { skill }] of byName) {
+    // 同名多工作区技能共用一个首见时间：只登记第一次。
+    if (firstSeen[skill.name] !== undefined || queued.has(skill.name)) continue
+    queued.add(skill.name)
+    const birth = timesByName.get(logicalKey)?.addedAt
+    unseen.push({ name: skill.name, at: typeof birth === 'number' && Number.isFinite(birth) && birth > 0 ? birth : now })
+  }
+  if (unseen.length > 0) {
+    try {
+      await deps.store.recordFirstSeen(unseen)
+    } catch {
+      // sidecar 被写入封锁（损坏 / 更新 schema）时不让读目录 500：本次仍用推断值展示。
+    }
+    for (const entry of unseen) firstSeen[entry.name] = entry.at
+  }
   // UI metadata from agents/openai.yaml (codex SkillInterface) — best-effort, no error if missing.
   // 按逻辑键（name[+workspace+source]）而非技能名缓存：两个工作区的同名项目
   // 技能是不同的行，否则会互相串显示最后读到的那份 interface。
@@ -186,6 +209,7 @@ export async function buildCatalog(deps: SkillHubRouteDeps, cwd?: string): Promi
         userInvocable: skill.invocation.userInvocable,
       },
       provider: skill.provider,
+      ...(skill.path !== undefined ? { path: skill.path } : {}),
       writable: isWritableSource(skill.source),
       // 有发现路径的技能都可开关（invocation 覆盖，不动文件）；可写根的技能由 writable 蕴含开关能力。
       ...(skill.path !== undefined ? { toggleable: true } : {}),
@@ -199,6 +223,10 @@ export async function buildCatalog(deps: SkillHubRouteDeps, cwd?: string): Promi
       row.addedAt = times.addedAt
       row.updatedAt = times.updatedAt
     }
+    const seenAt = firstSeen[skill.name]
+    if (seenAt !== undefined) row.firstSeenAt = seenAt
+    const note = notes[skill.name]
+    if (note !== undefined) row.note = note
     const iface = interfaceByName.get(logicalKey)
     if (iface !== undefined) applyInterface(row, iface)
     return row

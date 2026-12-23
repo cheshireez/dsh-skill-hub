@@ -16,7 +16,7 @@ import { cpSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, write
 import { join, resolve } from 'node:path'
 
 /** The host line this plugin is checked against. */
-const DEFAULT_REF = '0.3.0-rc.1'
+const DEFAULT_REF = '0.3.0-rc.4'
 
 /** Packages the plugin's type surface actually imports from the host. */
 const PACKAGES = [
@@ -24,6 +24,7 @@ const PACKAGES = [
   'dsh-client-locale',
   'dsh-client-store',
   'dsh-client-ui-input-trigger',
+  'dsh-client-ui-plugin-manager',
   'dsh-client-ui-settings',
   'dsh-client-ui-slots',
   'dsh-host-webserver',
@@ -47,7 +48,7 @@ const specs = PACKAGES.map((name) => `@deepseek-ai/${name}@${ref}`)
 // cordis / schemastery are the peers the staged packages themselves resolve;
 // pin them to what the staged line declares so the check is not skewed by the
 // installed line's copies.
-specs.push('@deepseek-ai/cordis@~4.2.0', '@deepseek-ai/schemastery@~3.20.0')
+specs.push('@deepseek-ai/cordis@~4.2.1', '@deepseek-ai/schemastery@~3.20.1')
 
 execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', ...specs], {
   cwd: stage,

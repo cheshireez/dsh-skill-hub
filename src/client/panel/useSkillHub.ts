@@ -207,6 +207,7 @@ export function useSkillHub(api: SkillHubApi) {
     setVersionDialog: marketFlow.setVersionDialog,
     toggleGroupCollapse, toggleSubdivide, setAllGroupsCollapsed, checkUpdate: meta.checkUpdate, loadMarket: marketFlow.loadMarket,
     openDetail: catalogFlow.openDetail, toggle: catalogFlow.toggle, enableDisabled: catalogFlow.enableDisabled,
+    saveNote: catalogFlow.saveNote,
     toggleGroup: groupFlow.toggleGroup, batchToggleNames: catalogFlow.batchToggleNames,
     resolveConflict: groupFlow.resolveConflict,
     runConfirmed: sourceFlow.runConfirmed, checkSources: sourceFlow.checkSources,

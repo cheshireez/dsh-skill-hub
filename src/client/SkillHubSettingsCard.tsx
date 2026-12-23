@@ -61,11 +61,9 @@ export interface SkillHubSettingsCardFace {
 /**
  * Props the slot renderer binds (locale copy + injected form actions).
  *
- * Composed from public slot types instead of `PropsRuntime<'plugins.bundle.config'>`: that
- * slot key is published by `@deepseek-ai/dsh-client-ui-plugin-manager`, which dsh 0.3 removed,
- * so naming it fails the 0.3 typecheck. On hosts that still ship the plugin manager the slot
- * declares a global scope and no `owner`/`inject` keys, so `PropsRuntime` reduces to exactly
- * this composition; on 0.3 the card reads the same injected hooks share.
+ * Composed from the public slot types the card actually consumes rather than
+ * `PropsRuntime<'plugins.bundle.config'>`, so the type stays stable across host
+ * lines whose owner props differ (dsh 0.2 vs 0.3 both dispatch this slot).
  */
 export type SkillHubSettingsCardProps =
   PropsLocale<'dsh-skill-hub'>

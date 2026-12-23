@@ -17,8 +17,5 @@
   "include": [
     "src"
   ],
-  "exclude": [
-    "src/client/plugin-manager-contract.ts"
-  ],
   "extends": "./tsconfig.json"
 }

@@ -49,16 +49,25 @@ export class SkillHubProvider implements SkillProvider {
   private readonly home: string
   private readonly control: SkillProviderControl
   private readonly watchTimer: ReturnType<typeof setInterval>
-  private rootStamp = ''
+  /** 上次扫描到的根文件指纹；undefined = 尚未完成首次扫描（空根也是有效指纹）。 */
+  private rootStamp: string | undefined
   /** 上一次 watch 失败的错误文案（同一错误只记一次，避免 5 秒定时器刷屏）。 */
   private lastWatchError = ''
   /** 模型调用覆盖（项目技能停用）。每次 list 现查 —— store 是内存态，读它很便宜。 */
   private readonly overrides: () => Promise<ReadonlySet<string>>
+  /** 外部文件变化触发 registry 失效后回调（供扩展服务刷新快照）。 */
+  private readonly onChange: (() => void) | undefined
 
-  constructor(control: SkillProviderControl, home = dshHome(), overrides: () => Promise<ReadonlySet<string>> = async () => new Set()) {
+  constructor(
+    control: SkillProviderControl,
+    home = dshHome(),
+    overrides: () => Promise<ReadonlySet<string>> = async () => new Set(),
+    onChange?: () => void,
+  ) {
     this.control = control
     this.home = home
     this.overrides = overrides
+    this.onChange = onChange
     // The registry caches completed catalogs until something invalidates.
     // The hub invalidates explicitly after its own mutations (see routes),
     // and this cheap mtime poll catches external top-level changes (manual
@@ -103,13 +112,14 @@ export class SkillHubProvider implements SkillProvider {
         }
       }
     }
-    if (this.rootStamp === '') {
+    if (this.rootStamp === undefined) {
       this.rootStamp = stamp
       return
     }
     if (stamp !== this.rootStamp) {
       this.rootStamp = stamp
       this.control.invalidate()
+      this.onChange?.()
     }
   }
 

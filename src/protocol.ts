@@ -30,6 +30,8 @@ export type {
   SkillDetailResponse,
   SkillDeleteRequest,
   SkillDeleteResponse,
+  NoteRequest,
+  NoteResponse,
   ToggleRequest,
   ToggleResponse,
   ToggleBatchRequest,

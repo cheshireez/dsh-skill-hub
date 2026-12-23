@@ -16,6 +16,8 @@ export interface CatalogSkill {
   whenToUse?: string
   invocation: HubInvocation
   provider: string
+  /** 发现文件绝对路径（provider 未提供时为缺省）。 */
+  path?: string
   /** Whether the hub may toggle this skill by renaming files (user-level filesystem skills only). */
   writable: boolean
   /**
@@ -30,6 +32,16 @@ export interface CatalogSkill {
   source: string
   /** SKILL.md creation time (epoch ms); used for "added" sorting. Absent when unknown. */
   addedAt?: number
+  /**
+   * 首次出现在 hub 里的时间（epoch ms），持久化在 sidecar；用于「按创建时间」排序。
+   * 与 `addedAt`（文件 birthtime）不同：复制、重装、导入都不会改变它。
+   */
+  firstSeenAt?: number
+  /**
+   * 个人备注（只存本机 sidecar：不写入 SKILL.md，也不进入模型上下文）。
+   * 按技能名跨市场更新/同步保留；缺省表示没有备注。
+   */
+  note?: string
   /** SKILL.md last-modified time (epoch ms); used for "updated" display. Absent when unknown. */
   updatedAt?: number
   /** 项目技能的所属工作区路径（仅 project-dsh/project-agents 来源携带）。 */
@@ -202,6 +214,8 @@ export interface SkillDetail {
   path?: string
   /** SKILL.md creation time (epoch ms); absent when the file is unreadable. */
   addedAt?: number
+  /** 个人备注（只存本机 sidecar；不写入 SKILL.md，也不进入模型上下文）。 */
+  note?: string
   /** SKILL.md last-modified time (epoch ms); absent when the file is unreadable. */
   updatedAt?: number
   /** Markdown instruction body. */
@@ -230,6 +244,21 @@ export interface SkillDeleteResponse {
   name: string
   /** 移入回收站后的路径（目录或文件）。 */
   path: string
+}
+
+/** POST /api/skill-hub/note — 个人备注（只写本机 sidecar，不碰 SKILL.md）。 */
+export interface NoteRequest {
+  /** 技能名。 */
+  name: string
+  /** 备注文本；空串（或纯空白）表示清除备注。 */
+  note: string
+}
+
+export interface NoteResponse {
+  ok: true
+  name: string
+  /** 归一化后保存的备注；空串表示已清除。 */
+  note: string
 }
 
 /** POST /api/skill-hub/toggle */

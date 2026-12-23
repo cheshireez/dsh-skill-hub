@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SkillHubStore, statePath } from './store.ts'
+import { SkillHubStore, STORE_VERSION, statePath } from './store.ts'
 
 describe('SkillHubStore', () => {
   let dir: string
@@ -539,6 +539,55 @@ describe('SkillHubStore', () => {
     await expect(store.reorderTags([def.id, first.id, 'missing-tag'])).rejects.toThrow(/tag not found/)
     // 失败不得改坏已保存顺序。
     expect((await store.listTags()).map((t) => t.id)).toEqual(desired)
+  })
+
+  // ------------------------------------------------ 首次出现时间（firstSeen）
+  it('records first-seen times once and reloads them', async () => {
+    expect(await store.listFirstSeen()).toEqual({})
+    await store.recordFirstSeen([{ name: 'a', at: 100 }, { name: 'b', at: 200 }])
+    // 已有条目永不被后来的时间覆盖（复制/重装后的新时间不能改写首见时间）。
+    await store.recordFirstSeen([{ name: 'a', at: 999 }, { name: 'c', at: 300 }])
+    expect(await new SkillHubStore(file).listFirstSeen()).toEqual({ a: 100, b: 200, c: 300 })
+    // 全是已有条目时不重复写盘。
+    const before = await readFile(file, 'utf8')
+    await store.recordFirstSeen([{ name: 'a', at: 12345 }])
+    expect(await readFile(file, 'utf8')).toBe(before)
+  })
+
+  it('drops corrupt first-seen entries without losing the rest of the table', async () => {
+    await writeFile(file, JSON.stringify({
+      version: STORE_VERSION,
+      disabled: [],
+      firstSeen: { good: 100, blank: '', neg: -1, text: 'x', nul: null },
+    }), 'utf8')
+    expect(await new SkillHubStore(file).listFirstSeen()).toEqual({ good: 100 })
+  })
+
+  // ----------------------------------------------------- 个人备注（notes）
+  it('persists personal notes, trims them, clears on empty, and skips no-op writes', async () => {
+    expect(await store.listNotes()).toEqual({})
+    expect(await store.setNote('demo-skill', '  先别删  ')).toBe('先别删')
+    expect(await store.getNote('demo-skill')).toBe('先别删')
+    expect(await new SkillHubStore(file).listNotes()).toEqual({ 'demo-skill': '先别删' })
+    // 相同内容不重复写盘。
+    const before = await readFile(file, 'utf8')
+    expect(await store.setNote('demo-skill', '先别删')).toBe('先别删')
+    expect(await readFile(file, 'utf8')).toBe(before)
+    // 清空 = 删除条目。
+    expect(await store.setNote('demo-skill', '   ')).toBe('')
+    expect(await store.getNote('demo-skill')).toBeUndefined()
+    expect(await new SkillHubStore(file).listNotes()).toEqual({})
+    // 空技能名拒绝写入。
+    await expect(store.setNote('  ', 'x')).rejects.toThrow(/must not be empty/)
+  })
+
+  it('drops corrupt note entries without losing the rest of the table', async () => {
+    await writeFile(file, JSON.stringify({
+      version: STORE_VERSION,
+      disabled: [],
+      notes: { good: '  keep me  ', blank: '   ', bad: 42, nil: null },
+    }), 'utf8')
+    expect(await new SkillHubStore(file).listNotes()).toEqual({ good: 'keep me' })
   })
 
   // ------------------------------------------- 不可读 sidecar（非 ENOENT）

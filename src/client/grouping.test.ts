@@ -184,6 +184,17 @@ describe('sortSkills', () => {
     expect(sortSkills(skills, 'added').map((s) => s.name)).toEqual(['new', 'old', 'unknown'])
   })
 
+  it('sorts by first-seen time descending, unknown last, ties broken by name', () => {
+    const skills = [
+      { ...skill('older'), firstSeenAt: 100 },
+      { ...skill('newer'), firstSeenAt: 300 },
+      { ...skill('tie-b'), firstSeenAt: 200 },
+      { ...skill('tie-a'), firstSeenAt: 200 },
+      { ...skill('unknown') },
+    ]
+    expect(sortSkills(skills, 'created').map((s) => s.name)).toEqual(['newer', 'tie-a', 'tie-b', 'older', 'unknown'])
+  })
+
   it('sorts by invocation count descending, unknown counts as zero', () => {
     const skills = [skill('few'), skill('many'), skill('none')]
     const uses: Record<string, number | undefined> = { few: 2, many: 9 }

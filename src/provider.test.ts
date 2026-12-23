@@ -7,13 +7,13 @@ import { SkillHubProvider } from './provider.ts'
 import { createSkill } from './skillfs.ts'
 
 /** A control stub plus its invalidate spy; the timer is unref'd and harmless. */
-function makeProvider(home: string, overrides: () => Promise<ReadonlySet<string>> = async () => new Set()): { provider: SkillHubProvider; invalidate: ReturnType<typeof vi.fn> } {
+function makeProvider(home: string, overrides: () => Promise<ReadonlySet<string>> = async () => new Set(), onChange?: () => void): { provider: SkillHubProvider; invalidate: ReturnType<typeof vi.fn> } {
   const invalidate = vi.fn()
   const control: SkillProviderControl = {
     signal: new AbortController().signal,
     invalidate,
   }
-  return { provider: new SkillHubProvider(control, home, overrides), invalidate }
+  return { provider: new SkillHubProvider(control, home, overrides, onChange), invalidate }
 }
 
 describe('SkillHubProvider', () => {
@@ -120,6 +120,22 @@ describe('SkillHubProvider', () => {
     expect(invalidate).not.toHaveBeenCalled()
     provider.invalidate()
     expect(invalidate).toHaveBeenCalledTimes(1)
+  })
+
+  it('notifies onChange when the first skill appears under an initially empty root', async () => {
+    const onChange = vi.fn()
+    const { provider, invalidate } = makeProvider(home, async () => new Set(), onChange)
+    // Let the constructor's initial watch settle on an empty root (both roots
+    // exist but carry no skill entries, so the fingerprint is '').
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(onChange).not.toHaveBeenCalled()
+    await createSkill('user-dsh', 'first-skill', 'First', home)
+    await (provider as unknown as { checkRoots(): Promise<void> }).checkRoots()
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledTimes(1)
+    // Unchanged scan stays quiet.
+    await (provider as unknown as { checkRoots(): Promise<void> }).checkRoots()
+    expect(onChange).toHaveBeenCalledTimes(1)
   })
 
   it('get() returns undefined for a vanished file', async () => {

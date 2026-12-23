@@ -29,6 +29,8 @@ export interface SkillDetailViewProps {
   /** Re-enable a hub-disabled skill. */
   onEnable?: () => void
   onBack: () => void
+  /** Save this skill's personal hub-only note (empty string clears); resolves `undefined` on success or an error message. */
+  onSaveNote: (note: string) => Promise<string | undefined>
   /** Render inside a modal shell instead of a full panel page. */
   modal?: boolean
   /** Check one source repo for upstream updates. */
@@ -40,7 +42,7 @@ export interface SkillDetailViewProps {
 }
 
 export function SkillDetailView(props: SkillDetailViewProps): JSX.Element {
-  const { detail, hubConfig, uses, groupsState, sourcesState, sourceCheck, checkingSource, syncingSource, disabled, onEnable, onBack, onCheck, onSync, onFollowDelete, modal } = props
+  const { detail, hubConfig, uses, groupsState, sourcesState, sourceCheck, checkingSource, syncingSource, disabled, onEnable, onBack, onSaveNote, onCheck, onSync, onFollowDelete, modal } = props
   // Project skills are never part of a tracked upstream source: a same-name
   // user skill must not leak its source card into the project detail page.
   const detailSource = detail.source !== undefined && isProjectSource(detail.source)
@@ -50,6 +52,27 @@ export function SkillDetailView(props: SkillDetailViewProps): JSX.Element {
   const [copied, setCopied] = useState<string | null>(null)
   const copyTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => { window.clearTimeout(copyTimer.current) }, [])
+  // 个人备注草稿：只在切换到另一个技能时重置；保存成功后保留输入与「已保存」提示。
+  const [noteDraft, setNoteDraft] = useState(detail.note ?? '')
+  const [noteSaving, setNoteSaving] = useState(false)
+  const [noteSaved, setNoteSaved] = useState(false)
+  const [noteError, setNoteError] = useState<string | null>(null)
+  useEffect(() => {
+    setNoteDraft(detail.note ?? '')
+    setNoteSaved(false)
+    setNoteError(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换技能时重置，保存回写 note 时不能清掉已保存提示
+  }, [detail.name])
+  const saveNote = (): void => {
+    if (noteSaving || noteDraft.trim() === (detail.note ?? '')) return
+    setNoteSaving(true)
+    setNoteSaved(false)
+    setNoteError(null)
+    void onSaveNote(noteDraft).then((error) => {
+      if (error === undefined) setNoteSaved(true)
+      else setNoteError(error)
+    }).finally(() => { setNoteSaving(false) })
+  }
   const copyText = (text: string, key: string): void => {
     void copyTextToClipboard(text).then((ok) => {
       if (!ok) return
@@ -95,6 +118,26 @@ export function SkillDetailView(props: SkillDetailViewProps): JSX.Element {
           const tags = (groupsState?.tags ?? []).filter((tag) => tag.skillNames.includes(detail.name)).map((tag) => tag.name)
           return tags.length > 0 ? <div className={css.detailMetaLine}>{tt('detail.groups')}: {tags.join(', ')}</div> : null
         })()}
+      </div>
+      <div className={css.noteCard}>
+        <label className={css.formLabel} htmlFor='skill-hub-note'>{tt('detail.note')}</label>
+        <textarea
+          id='skill-hub-note'
+          className={css.input + ' ' + css.noteInput}
+          value={noteDraft}
+          rows={3}
+          placeholder={tt('detail.notePlaceholder')}
+          onChange={(event) => { setNoteDraft(event.target.value); setNoteSaved(false); setNoteError(null) }}
+          onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) saveNote() }}
+        />
+        <div className={css.noteHint}>{tt('detail.noteHint')}</div>
+        {noteError !== null ? <div className={css.formError} role='alert'>{noteError}</div> : null}
+        <div className={css.buttons}>
+          <button type='button' className={css.button + ' ' + css.primary} disabled={noteSaving || noteDraft.trim() === (detail.note ?? '')} onClick={saveNote}>
+            {noteSaving ? tt('detail.noteSaving') : tt('detail.noteSave')}
+          </button>
+          {noteSaved ? <span className={css.noteSaved} role='status'>{tt('detail.noteSaved')}</span> : null}
+        </div>
       </div>
       {detailSource !== undefined ? (
         <div className={css.sourceCard}>

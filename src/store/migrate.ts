@@ -17,6 +17,8 @@ export interface MigratedStore {
   collectionOrder?: unknown
   sourceGroupOrder?: unknown
   invocationOverrides?: unknown
+  firstSeen?: unknown
+  notes?: unknown
 }
 
 /**
@@ -84,6 +86,8 @@ export function migrateStore(parsed: unknown): MigratedStore | null {
     ...(Array.isArray(record.collectionOrder) ? { collectionOrder: record.collectionOrder } : {}),
     ...(Array.isArray(record.sourceGroupOrder) ? { sourceGroupOrder: record.sourceGroupOrder } : {}),
     ...(Array.isArray(record.invocationOverrides) ? { invocationOverrides: record.invocationOverrides } : {}),
+    ...(record.firstSeen !== undefined ? { firstSeen: record.firstSeen } : {}),
+    ...(record.notes !== undefined ? { notes: record.notes } : {}),
   }
 }
 
@@ -100,6 +104,8 @@ export interface HydratedState {
   collectionOrder: string[]
   sourceGroupOrder: string[]
   invocationOverrides: string[]
+  firstSeen: Map<string, number>
+  notes: Map<string, string>
 }
 
 /** 小优化：统一的非空字符串数组清洗（去空、去重可选由调用方处理）。 */
@@ -322,5 +328,25 @@ export function hydrateMigratedState(migrated: MigratedStore): HydratedState {
   const sourceGroupOrder = cleanStringList(migrated.sourceGroupOrder)
   const invocationOverrides = cleanStringList(migrated.invocationOverrides)
 
-  return { entries, config, tagsById, sourcesByRepo, marketSources, trashByPath, skillStats, marketStats, collectionOrder, sourceGroupOrder, invocationOverrides }
+  // 首次出现时间：坏条目逐条丢弃，绝不因一个脏值丢掉整张表。
+  const firstSeen = new Map<string, number>()
+  const savedFirstSeen = migrated.firstSeen as Record<string, unknown> | null | undefined
+  if (savedFirstSeen !== null && savedFirstSeen !== undefined && typeof savedFirstSeen === 'object' && !Array.isArray(savedFirstSeen)) {
+    for (const [name, at] of Object.entries(savedFirstSeen)) {
+      if (name !== '' && typeof at === 'number' && Number.isFinite(at) && at > 0) firstSeen.set(name, at)
+    }
+  }
+
+  // 个人备注：坏条目逐条丢弃；文本首尾空白归一，空串视为无备注。
+  const notes = new Map<string, string>()
+  const savedNotes = migrated.notes as Record<string, unknown> | null | undefined
+  if (savedNotes !== null && savedNotes !== undefined && typeof savedNotes === 'object' && !Array.isArray(savedNotes)) {
+    for (const [name, text] of Object.entries(savedNotes)) {
+      if (name === '' || typeof text !== 'string') continue
+      const trimmed = text.trim()
+      if (trimmed !== '') notes.set(name, trimmed)
+    }
+  }
+
+  return { entries, config, tagsById, sourcesByRepo, marketSources, trashByPath, skillStats, marketStats, collectionOrder, sourceGroupOrder, invocationOverrides, firstSeen, notes }
 }

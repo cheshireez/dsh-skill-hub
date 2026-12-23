@@ -34,11 +34,9 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 // Type-only: pulls the connection/reset event.
 import type {} from '@deepseek-ai/dsh-client-connection/client'
-// The `plugins.bundle.config` slot contract used to be pulled in here from
-// `@deepseek-ai/dsh-client-ui-plugin-manager/client`. dsh 0.3 removed that
-// package, so the type-only import moved to `./plugin-manager-contract.ts`,
-// which the 0.3 typecheck excludes. The registration below is unchanged: an
-// unknown slot key mounts nothing, so a host without the slot ignores it.
+// Type-only: pulls the `plugins.bundle.config` slot contract. Hosts without
+// the Plugins manager simply ignore the unknown slot registration below.
+import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 
 /**
  * The slots service is owned by ui-renderer, which this build does not depend

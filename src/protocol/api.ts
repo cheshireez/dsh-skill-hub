@@ -31,6 +31,7 @@ export const SKILL_HUB_API = {
   catalog: '/api/skill-hub/catalog',
   skill: '/api/skill-hub/skill',
   skillDelete: '/api/skill-hub/skill/delete',
+  note: '/api/skill-hub/note',
   toggle: '/api/skill-hub/toggle',
   toggleBatch: '/api/skill-hub/toggle-batch',
   create: '/api/skill-hub/create',

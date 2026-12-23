@@ -189,6 +189,29 @@ export function useCatalogFlow(
     }, () => shared.setBatchBusy(false))
   }, [api, shared, commitCatalog])
 
+  /**
+   * Save a skill's personal note; updates the open detail modal and catalog row in place.
+   * Resolves `undefined` on success or the error message on failure — the error renders
+   * inline inside the detail modal, which would cover the panel-level banner.
+   */
+  const saveNote = useCallback(async (name: string, note: string): Promise<string | undefined> => {
+    try {
+      const result = await api.setNote(name, note)
+      shared.clearFail()
+      const apply = <T extends { note?: string }>(row: T): T => {
+        const next = { ...row }
+        if (result.note === '') delete next.note
+        else next.note = result.note
+        return next
+      }
+      setDetail((current) => (current !== null && current.name === name ? apply(current) : current))
+      setCatalog((current) => (current === null ? current : applyCatalogNote(current, name, result.note)))
+      return undefined
+    } catch (error) {
+      return errorMessage(error)
+    }
+  }, [api, shared])
+
   const fixDiagnostic = useCallback(async (path: string): Promise<void> => {
     setFixingPaths((previous) => new Set(previous).add(path))
     await runFlow(shared, async () => {
@@ -286,8 +309,22 @@ export function useCatalogFlow(
     filtered, sorted, searchedSorted, shortenedCount,
     setDetail, setSearch, setWorkspace, setShowForm, setFormName, setFormDesc, setFormBody,
     setFormRoot, setFormWorkspace, setFormMessage, setInvocationFilter, setStatusFilter, setSortKey,
-    load, openDetail, toggle, enableDisabled, batchToggleNames, fixDiagnostic, create, clearListFilters,
+    load, openDetail, toggle, enableDisabled, batchToggleNames, saveNote, fixDiagnostic, create, clearListFilters,
   }
+}
+
+/** 把一条备注写入目录（空串 = 删除），其余行保持原引用以免整表重渲染。 */
+function applyCatalogNote(catalog: CatalogResponse, name: string, note: string): CatalogResponse {
+  let changed = false
+  const skills = catalog.skills.map((skill) => {
+    if (skill.name !== name) return skill
+    changed = true
+    const next = { ...skill }
+    if (note === '') delete next.note
+    else next.note = note
+    return next
+  })
+  return changed ? { ...catalog, skills } : catalog
 }
 
 /* ---------------------------------------------------------------- 乐观更新辅助 */

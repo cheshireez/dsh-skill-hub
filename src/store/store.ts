@@ -17,8 +17,10 @@
  */
 import { configSlice, type ConfigSlice } from './config.ts'
 import { createStoreCore, type StoreCore } from './core.ts'
+import { firstSeenSlice, type FirstSeenSlice } from './firstSeen.ts'
 import { skillLedgerSlice, type SkillLedgerSlice } from './ledger.ts'
 import { marketSlice, type MarketSlice } from './market.ts'
+import { notesSlice, type NotesSlice } from './notes.ts'
 import { orderSlice, type OrderSlice } from './order.ts'
 import { statePath } from './paths.ts'
 import { sourceSlice, type SourceSlice } from './sources.ts'
@@ -35,7 +37,9 @@ export interface SkillHubStore
     SourceSlice,
     MarketSlice,
     TrashSlice,
-    StatsSlice {}
+    StatsSlice,
+    FirstSeenSlice,
+    NotesSlice {}
 
 /** Sidecar state owner. */
 export class SkillHubStore {
@@ -53,6 +57,8 @@ export class SkillHubStore {
       marketSlice(this.core),
       trashSlice(this.core),
       statsSlice(this.core),
+      firstSeenSlice(this.core),
+      notesSlice(this.core),
     )
   }
 }

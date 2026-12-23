@@ -315,12 +315,13 @@ export function visibleCollections(
 }
 
 /** Catalog sort keys offered by the filter bar. */
-export type SortKey = 'name' | 'added' | 'uses'
+export type SortKey = 'name' | 'added' | 'created' | 'uses'
 
 /**
  * Sort a skill list in place-safe copy order: name ascending, added
- * descending (newest first, unknown addedAt last), or uses descending
- * (most-called first). Unknown values always trail.
+ * descending (newest first, unknown addedAt last), created descending by
+ * hub first-seen time (newest first, unknown firstSeenAt last, ties by name),
+ * or uses descending (most-called first). Unknown values always trail.
  */
 export function sortSkills(skills: readonly CatalogSkill[], key: SortKey, getUses?: (name: string) => number | undefined): CatalogSkill[] {
   const list = [...skills]
@@ -328,6 +329,8 @@ export function sortSkills(skills: readonly CatalogSkill[], key: SortKey, getUse
     list.sort((a, b) => a.name.localeCompare(b.name))
   } else if (key === 'added') {
     list.sort((a, b) => (b.addedAt ?? -Infinity) - (a.addedAt ?? -Infinity))
+  } else if (key === 'created') {
+    list.sort((a, b) => (b.firstSeenAt ?? -Infinity) - (a.firstSeenAt ?? -Infinity) || a.name.localeCompare(b.name))
   } else if (key === 'uses') {
     list.sort((a, b) => (getUses?.(b.name) ?? 0) - (getUses?.(a.name) ?? 0))
   }

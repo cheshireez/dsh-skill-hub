@@ -11,6 +11,7 @@ import {
   SKILL_HUB_API,
   type CreateResponse,
   type DisabledSkill,
+  type NoteResponse,
   type SkillDeleteResponse,
   type SkillDetail,
   type SkillDetailResponse,
@@ -203,6 +204,8 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
                   path: record.path,
                   content: parsed.value.content,
                 }
+                const note = await deps.store.getNote(name)
+                if (note !== undefined) disabledDetail.note = note
                 await applyFileTimes(disabledDetail, record.path)
                 writeJson(res, 200, { ok: true, skill: disabledDetail } satisfies SkillDetailResponse)
                 return
@@ -215,6 +218,8 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
           return
         }
         const detail = toDetail(skill)
+        const note = await deps.store.getNote(name)
+        if (note !== undefined) detail.note = note
         if (skill.path !== undefined) {
           await applyFileTimes(detail, skill.path)
           // Claude Code 的 argument-hint 不在官方 SkillDefinition 里，详情接口
@@ -364,6 +369,20 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         }
         deps.invalidate?.()
         writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, lookup?.cwd), failures } satisfies ToggleBatchResponse)
+      },
+    },
+    // ---------------------------------------------------------------- note
+    // 个人备注：只写 sidecar（notes: 技能名 → 文本），不碰 SKILL.md，也不进模型上下文。
+    {
+      path: SKILL_HUB_API.note,
+      methods: ['POST'],
+      jsonBody: true,
+      handler: async ({ res, body }) => {
+        const name = readString(body, 'name').trim()
+        if (name === '') { writeError(res, 400, 'name is required'); return }
+        if (typeof body.note !== 'string') { writeError(res, 400, 'note must be a string'); return }
+        const note = await deps.store.setNote(name, body.note)
+        writeJson(res, 200, { ok: true, name, note } satisfies NoteResponse)
       },
     },
     // -------------------------------------------------------------- create

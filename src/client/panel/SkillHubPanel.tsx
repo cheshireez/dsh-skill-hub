@@ -67,7 +67,7 @@ export function SkillHubPanel(props: SkillHubPanelProps): React.JSX.Element {
     setConfirmClearTrash, setBranchChoice, setMarketSyncDialog, setEditingTag, setEditName, setMembersDraft, setEditSearch,
     setShowLegend, setEditMode,
     checkUpdate, loadMarket, checkSources, requestSync, requestDelete, clearTrash, runDeleteSkill, runDeleteGroup,
-    runConfirmed, resolveConflict, confirmBranchChoice, confirmMarketSync, create, saveTag, deleteTag, enableDisabled, reloadCatalog,
+    runConfirmed, resolveConflict, confirmBranchChoice, confirmMarketSync, create, saveTag, deleteTag, enableDisabled, saveNote, reloadCatalog,
   } = hub
   const { shortenedCount, fixingPaths, clearListFilters } = hub
   /**
@@ -143,6 +143,7 @@ export function SkillHubPanel(props: SkillHubPanelProps): React.JSX.Element {
             disabled={disabledRecord !== undefined}
             onEnable={disabledRecord !== undefined ? () => { void enableDisabled(disabledRecord).then(() => { setDetail(null) }) } : undefined}
             onBack={() => { setDetail(null) }}
+            onSaveNote={async (note) => saveNote(detail.name, note)}
             onCheck={(repo) => { void checkSources(repo) }}
             onSync={requestSync}
             onFollowDelete={requestDelete}
@@ -429,6 +430,7 @@ export function SkillHubPanel(props: SkillHubPanelProps): React.JSX.Element {
                 <select className={css.select} value={sortKey} onChange={(event) => { setSortKey(event.target.value as SortKey) }}>
                   <option value='name'>{tt('sort.name')}</option>
                   <option value='added'>{tt('sort.added')}</option>
+                  <option value='created'>{tt('sort.created')}</option>
                   <option value='uses'>{tt('sort.uses')}</option>
                 </select>
               </label>

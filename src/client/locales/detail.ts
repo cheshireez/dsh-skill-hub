@@ -15,6 +15,12 @@ export const zhDetail = {
   'detail.argumentHint': '参数提示',
   'detail.uses': '调用次数',
   'detail.groups': '所属分组',
+  'detail.note': '个人备注',
+  'detail.notePlaceholder': '写给自己看的备注，例如「这个用于视频剪辑」「先别删，等我对比完」',
+  'detail.noteHint': '只保存在本机 sidecar，不修改 SKILL.md，也不会进入模型上下文；市场更新/同步后仍保留。',
+  'detail.noteSave': '保存备注',
+  'detail.noteSaving': '保存中…',
+  'detail.noteSaved': '已保存',
   'detail.loading': '读取技能正文…',
 } as const
 
@@ -34,5 +40,11 @@ export const enDetail: Record<keyof typeof zhDetail, string> = {
   'detail.argumentHint': 'Argument hint',
   'detail.uses': 'Uses',
   'detail.groups': 'Groups',
+  'detail.note': 'Personal note',
+  'detail.notePlaceholder': 'A note only you see, e.g. "for video editing" / "keep until I compare"',
+  'detail.noteHint': 'Stored only in the local sidecar — SKILL.md is untouched and the note never enters model context. Survives updates and market syncs.',
+  'detail.noteSave': 'Save note',
+  'detail.noteSaving': 'Saving…',
+  'detail.noteSaved': 'Saved',
   'detail.loading': 'Loading skill body…',
 }

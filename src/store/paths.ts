@@ -28,6 +28,16 @@ export interface StoreFile {
   /** Drag-reorder: 来源顶层分组整体顺序（project / col:xxx / uncategorized-source） */
   sourceGroupOrder?: string[]
   /**
+   * 首次出现在 hub 里的时间：技能名 → epoch ms（只增不改，用于「按创建时间」排序）。
+   * 纯增量可选字段：旧文件缺省即可，新版本写回旧版本会忽略，故不升 schema 版本。
+   */
+  firstSeen?: Record<string, number>
+  /**
+   * 个人备注：技能名 → 文本。只存本机 sidecar，不写入 SKILL.md，也不进入模型上下文；
+   * 按技能名保存，市场更新/同步后仍在。与 firstSeen 一样是纯增量可选字段。
+   */
+  notes?: Record<string, string>
+  /**
    * 模型调用覆盖：发现文件绝对路径 → 该技能的模型自动调用被 hub 关掉。
    *
    * 所有技能的停用都走这里（第一轮重构后统一）：覆盖只改 invocation

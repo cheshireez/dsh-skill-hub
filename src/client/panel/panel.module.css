@@ -184,6 +184,11 @@
 .detailMeta { display: flex; flex-direction: column; gap: 4px; font-size: var(--hub-fs-12); color: var(--hub-text-3); }
 .detailMetaLine { word-break: break-all; }
 .detailSourceRaw { color: var(--hub-text-4); font-size: var(--hub-fs-11); }
+.noteCard { display: flex; flex-direction: column; gap: 6px; background: var(--hub-surface); border-radius: var(--hub-radius-md); padding: 12px 14px; }
+.noteInput { resize: vertical; min-height: 64px; font-family: inherit; line-height: 1.5; }
+.noteHint { font-size: var(--hub-fs-11); color: var(--hub-text-3); }
+.noteSaved { font-size: var(--hub-fs-12); color: var(--hub-success-text); }
+.badgeNote { background: var(--hub-hover); border: none; opacity: .72; }
 .detailContent { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--hub-fs-12); line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: var(--hub-surface); border-radius: var(--hub-radius-md); padding: 14px 16px; max-height: 62vh; overflow: auto; }
 
 .form { display: flex; flex-direction: column; gap: 10px; background: var(--hub-surface); border: 0.5px solid var(--hub-border); border-radius: var(--hub-radius-md); padding: 14px 16px; }

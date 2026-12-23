@@ -102,6 +102,32 @@ describe('SkillRow menu direction', () => {
   })
 })
 
+describe('SkillRow personal note badge', () => {
+  it('marks a row with a note and exposes the full text on hover', () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(createElement(SkillRowImpl, {
+        skill: { ...SKILL, note: '先别删，等我对比完' },
+        uses: new Map(),
+        hubConfig: null,
+        busyNames: new Set<string>(),
+        editMode: false,
+        tagBusy: false,
+        duplicateNames: new Set<string>(),
+        toggle: async () => {},
+        openDetail: async () => {},
+        requestDeleteSkill: () => {},
+      }))
+    })
+    const badge = container.querySelector('[title="先别删，等我对比完"]')
+    expect(badge).not.toBeNull()
+    expect(badge?.textContent).not.toBe('')
+    act(() => { root.unmount() })
+  })
+})
+
 describe('shouldOpenMenuUpward', () => {
   it('下方装得下时保持向下', () => {
     setViewportHeight(1000)

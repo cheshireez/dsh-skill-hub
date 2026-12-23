@@ -46,6 +46,8 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[]; webServerR
   const sections: string[] = []
   const routes: string[] = []
   const warns: string[] = []
+  /** Services provided through ctx.provide(name, value). */
+  const provided = new Map<string, unknown>()
   const injected: Array<(context: unknown) => void> = []
   const listeners = new Map<string, Array<(payload: unknown) => void>>()
   const fiber: { uid: number | null } = { uid: 1 }
@@ -104,6 +106,13 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[]; webServerR
       },
     },
     ...(webServerReady ? { webServer } : {}),
+    provide: (name: string, value: unknown) => {
+      if (provided.has(name)) throw new Error('service already provided: ' + name)
+      provided.set(name, value)
+      return () => {
+        if (provided.get(name) === value) provided.delete(name)
+      }
+    },
     effect: (body: () => unknown) => {
       const produced = body()
       const dispose = () => {
@@ -162,7 +171,7 @@ function fakeHost(options: { agents?: ReturnType<typeof fakeAgent>[]; webServerR
     // Ask each disposer in turn — it removes itself from `effects`.
     while (effects.length > 0) effects[effects.length - 1]!()
   }
-  return { context, sections, routes, fiber, injected, unload, warns, provideWebServer, releaseInjected }
+  return { context, sections, routes, fiber, injected, unload, warns, provided, provideWebServer, releaseInjected }
 }
 
 /** Poll `predicate` until it holds or `timeoutMs` elapses; true when it held. */
@@ -308,5 +317,23 @@ describe('plugin lifecycle (issues #19, #24)', () => {
     const restarted = fakeAgent('agent-1')
     apply(fakeHost({ agents: [restarted] }).context as never, undefined)
     expect(restarted.live).toBe(1)
+  })
+
+  it('provides the read-only skillHub extension service and releases it with the fiber (issue #28)', async () => {
+    const host = fakeHost()
+    apply(host.context as never, undefined)
+    const service = host.provided.get('skillHub') as {
+      version: number
+      snapshot(): Promise<{ version: number; revision: number; complete: boolean; skills: unknown[] }>
+      subscribe(listener: (change: unknown) => void): () => void
+    }
+    expect(service).toBeDefined()
+    expect(service.version).toBe(1)
+    const snapshot = await service.snapshot()
+    expect(snapshot).toMatchObject({ version: 1, revision: 1, complete: true, skills: [] })
+
+    // 卸载：服务撤下，不再接收订阅通知。
+    host.unload()
+    expect(host.provided.has('skillHub')).toBe(false)
   })
 })

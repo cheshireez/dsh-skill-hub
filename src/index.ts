@@ -51,8 +51,10 @@ function toDisposer(candidate: unknown): () => void | Promise<void> {
   }
   return () => {}
 }
+import { createSkillHubExtension, type SkillHubServiceController } from './extension.ts'
 import { SkillHubProvider } from './provider.ts'
 import { hostTrustFence, makeRoutes } from './routes.ts'
+import { buildCatalog } from './routes/catalog-data.ts'
 import { createSkillStatsReader, asPersistenceSeam, type SessionPersistenceLike, type SessionQueryLike, type SkillStatsReader } from './stats.ts'
 import { SkillHubStore } from './store.ts'
 import { migrateRenamedDisabledSkills, reconcileDisabledSkills, pruneStaleDisabledSkills, pruneStaleTrash } from './reconcile.ts'
@@ -63,6 +65,10 @@ import { homedir } from 'node:os'
 
 /** Stable cordis plugin name (matches cordis.patch.yml insert id). */
 export const name = 'skill-hub'
+
+// Read-only extension contract (issue #28) — types for independent router plugins.
+export { SKILL_HUB_EXTENSION_VERSION } from './extension.ts'
+export type { SkillHubChange, SkillHubService, SkillHubSkill, SkillHubSnapshot } from './extension.ts'
 
 /**
  * Services required before the skill-hub surfaces can mount. `settings` is deliberately NOT here: the plugin reads its own volatile config refs and only reaches for the settings service when it is present (issue #11).
@@ -344,6 +350,18 @@ export function apply(ctx: Context, config?: Config): void {
   let providerInstance: SkillHubProvider | undefined
   /** One control per skill layer (global + each live agent): an override change must invalidate all of them. */
   const providerControls = new Set<SkillProviderControl>()
+  /** Read-only `ctx.skillHub` service, present only while the master switch is on. */
+  let extension: SkillHubServiceController | undefined
+  let disposeExtension: (() => void) | undefined
+  /** Tear down the optional extension service (disable or fiber unload). */
+  const dropExtension = (): void => {
+    if (disposeExtension !== undefined) {
+      disposeExtension()
+      disposeExtension = undefined
+    }
+    extension?.dispose()
+    extension = undefined
+  }
   // Optional invocation-count source; only set once a session-query service
   // is present (see the soft inject below). Absent deployments just omit the
   // stats route's data rather than failing to load.
@@ -446,7 +464,21 @@ export function apply(ctx: Context, config?: Config): void {
         text: SKILL_HUB_GUIDANCE,
       })
     }
+    // 服务只在总开关打开时提供；关闭/卸载即撤下（外部插件通过 ctx.inject 感知）。
+    // 只在 enabled 状态首次出现时创建，避免无关配置刷新导致订阅方被重建。
+    if (!value.enabled) dropExtension()
     if (value.enabled) {
+      if (extension === undefined) {
+        extension = createSkillHubExtension(
+          () => buildCatalog({ skills: ctx.skills, store }),
+          { onError: (error) => logWarn('[dsh-skill-hub] skillHub extension refresh failed', error) },
+        )
+        const provide = (ctx as unknown as { provide?: (name: string, value: unknown) => () => void }).provide
+        if (typeof provide === 'function') {
+          disposeExtension = provide.call(ctx, 'skillHub', extension)
+          logInfo('[dsh-skill-hub] extension service provided: ctx.skillHub v' + extension.version)
+        }
+      }
       // registerProvider returns the exact cordis effect disposer: the fiber
       // unregisters the provider and invalidates catalog caches on teardown.
       providerControls.clear()
@@ -458,7 +490,7 @@ export function apply(ctx: Context, config?: Config): void {
       const ensureProvider = (control: SkillProviderControl): SkillHubProvider => {
         providerControls.add(control)
         if (providerInstance === undefined) {
-          providerInstance = new SkillHubProvider(control, dshHome(), overrides)
+          providerInstance = new SkillHubProvider(control, dshHome(), overrides, () => { extension?.invalidate() })
         }
         return providerInstance
       }
@@ -508,6 +540,7 @@ export function apply(ctx: Context, config?: Config): void {
               ),
               invalidate: () => {
                 for (const control of providerControls) control.invalidate()
+                extension?.invalidate()
               },
               stats,
               config: current,
@@ -547,6 +580,10 @@ export function apply(ctx: Context, config?: Config): void {
         .catch((error: unknown) => logWarn('[dsh-skill-hub] routes remount failed', error))
     }
   }
+
+  // Fiber teardown must also release the extension service stub/timer even on
+  // hosts where unregistering the provided service does not run our disposer.
+  ctx.effect(() => () => { dropExtension() }, 'dsh-skill-hub: extension')
 
   // Initial registration from the composition entry. Later changes — the
   // settings page, the config route, the Host document editor — rewrite this
@@ -608,6 +645,9 @@ export function apply(ctx: Context, config?: Config): void {
     } catch (error) {
       logWarn('[dsh-skill-hub] startup trash-record prune failed', error)
     }
+    // Startup reconciliation may have changed skill/ledger state; let any
+    // extension subscriber pick up the post-migration catalog.
+    if (mounted()) extension?.invalidate()
   })()
 
   void (async () => {

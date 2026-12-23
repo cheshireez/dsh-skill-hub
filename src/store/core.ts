@@ -35,6 +35,10 @@ export interface StoreState {
   marketStats: MarketStatsSnapshot | undefined
   collectionOrder: string[]
   sourceGroupOrder: string[]
+  /** 首次出现在 hub 里的时间：技能名 → epoch ms（只增不改）。 */
+  firstSeen: Map<string, number>
+  /** 个人备注：技能名 → 文本（只存本机 sidecar，不写入 SKILL.md）。 */
+  notes: Map<string, string>
   /**
    * 模型调用覆盖：发现文件绝对路径集合。
    * 用 Set 是为了让 add/remove 的幂等判定 O(1)，落盘时转数组。
@@ -65,6 +69,8 @@ function emptyState(): StoreState {
     marketStats: undefined,
     collectionOrder: [],
     sourceGroupOrder: [],
+    firstSeen: new Map<string, number>(),
+    notes: new Map<string, string>(),
     invocationOverrides: new Set<string>(),
   }
 }
@@ -152,6 +158,8 @@ export function createStoreCore(file: string = statePath()): StoreCore {
       marketStats: hydrated.marketStats,
       collectionOrder: hydrated.collectionOrder,
       sourceGroupOrder: hydrated.sourceGroupOrder,
+      firstSeen: hydrated.firstSeen,
+      notes: hydrated.notes,
     } satisfies Omit<StoreState, 'invocationOverrides'>
     Object.assign(state, hydratedState)
     state.invocationOverrides = new Set(hydrated.invocationOverrides)
@@ -186,6 +194,8 @@ export function createStoreCore(file: string = statePath()): StoreCore {
         ...(state.marketStats !== undefined ? { marketStats: state.marketStats } : {}),
         ...(state.collectionOrder.length > 0 ? { collectionOrder: [...state.collectionOrder] } : {}),
         ...(state.sourceGroupOrder.length > 0 ? { sourceGroupOrder: [...state.sourceGroupOrder] } : {}),
+        ...(state.firstSeen.size > 0 ? { firstSeen: Object.fromEntries(state.firstSeen) } : {}),
+        ...(state.notes.size > 0 ? { notes: Object.fromEntries(state.notes) } : {}),
         ...(state.invocationOverrides.size > 0 ? { invocationOverrides: [...state.invocationOverrides] } : {}),
       }
       if (writeBlock !== null) throw new StoreError('conflict', writeBlock)

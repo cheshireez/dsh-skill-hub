@@ -58,6 +58,7 @@ function mockApi() {
     toggle: vi.fn<() => Promise<CatalogResponse>>(async () => catalog()),
     toggleBatch: vi.fn(async () => ({ catalog: catalog(), failures: [] as Array<{ name: string; error: string }> })),
     skill: vi.fn(),
+    setNote: vi.fn(async (name: string, note: string) => ({ ok: true as const, name, note: note.trim() })),
     fixDiagnostic: vi.fn(),
     create: vi.fn(),
   }
@@ -221,6 +222,43 @@ describe('useCatalogFlow', () => {
     expect(harness.result.current.filtered).toEqual([])
     act(() => { harness!.result.current.setStatusFilter('enabled') })
     expect(harness.result.current.filtered.map((entry) => entry.name)).toEqual(['alpha'])
+  })
+
+  it('saveNote updates the open detail and the matching catalog row without refetching', async () => {
+    const api = mockApi()
+    ;(api.catalog as Mock).mockResolvedValue(catalog([skill('alpha'), skill('beta')]))
+    ;(api.skill as Mock).mockResolvedValue({
+      name: 'alpha',
+      description: 'alpha description',
+      invocation: { modelInvocable: true, userInvocable: true },
+      provider: 'filesystem',
+      content: 'body',
+    })
+    harness = renderFlow(api)
+    await act(async () => { await harness!.result.current.load() })
+    await act(async () => { await harness!.result.current.openDetail('alpha') })
+
+    let error: string | undefined
+    await act(async () => { error = await harness!.result.current.saveNote('alpha', '  mine  ') })
+    expect(error).toBeUndefined()
+    expect(api.setNote).toHaveBeenCalledWith('alpha', '  mine  ')
+    expect(harness.result.current.detail?.note).toBe('mine')
+    expect(harness.result.current.catalog?.skills[0]?.note).toBe('mine')
+    expect(harness.result.current.catalog?.skills[1]?.note).toBeUndefined()
+    expect(api.catalog).toHaveBeenCalledTimes(1)
+
+    // 清空：空串从详情与目录行移除备注字段。
+    ;(api.setNote as Mock).mockResolvedValueOnce({ ok: true, name: 'alpha', note: '' })
+    await act(async () => { error = await harness!.result.current.saveNote('alpha', '') })
+    expect(error).toBeUndefined()
+    expect(harness.result.current.detail).not.toHaveProperty('note')
+    expect(harness.result.current.catalog?.skills[0]).not.toHaveProperty('note')
+
+    // 失败时返回错误文案（详情弹窗内联展示），且不误改已加载的备注。
+    ;(api.setNote as Mock).mockRejectedValueOnce(new Error('disk full'))
+    await act(async () => { error = await harness!.result.current.saveNote('alpha', 'new') })
+    expect(error).toBe('disk full')
+    expect(harness.result.current.catalog?.skills[0]).not.toHaveProperty('note')
   })
 
   it('applies the optimistic update while the toggle is in flight', async () => {

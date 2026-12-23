@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hostTrustFence, makeRoutes, type SkillHubRouteDeps } from './routes.ts'
 import { hashSkillAt } from './skillfs.ts'
 import { lastMarketCheck, lastSourceCheck } from './routes/route-state.ts'
-import { SkillHubStore, statePath } from './store.ts'
-import { SKILL_HUB_API, SKILL_HUB_API_ROOT, SKILL_HUB_WRITE_HEADER, SKILL_HUB_WRITE_VALUE, type CatalogResponse, type ConfigResponse, type ErrorResponse, type ForeignImportResponse, type ForeignListResponse, type HubConfig, type ZipImportResponse } from './protocol.ts'
+import { SkillHubStore, STORE_VERSION, statePath } from './store.ts'
+import { SKILL_HUB_API, SKILL_HUB_API_ROOT, SKILL_HUB_WRITE_HEADER, SKILL_HUB_WRITE_VALUE, type CatalogResponse, type ConfigResponse, type ErrorResponse, type ForeignImportResponse, type ForeignListResponse, type HubConfig, type SkillDetail, type ZipImportResponse } from './protocol.ts'
 
 /** Minimal response double recording status/headers/body. */
 class FakeResponse {
@@ -632,8 +632,9 @@ describe('skill-hub routes', () => {
   })
 
   it('serves the catalog with writable flags and diagnostics', async () => {
+    const demoPath = join(home, 'skills', 'demo-skill', 'SKILL.md')
     skills.snapshot = async () => ({
-      skills: [summary({ source: 'user-dsh' }), summary({ name: 'bundled-x', source: 'bundled', provider: 'bundled' })],
+      skills: [summary({ source: 'user-dsh', path: demoPath }), summary({ name: 'bundled-x', source: 'bundled', provider: 'bundled' })],
       complete: true,
     })
     // A broken file in the writable root shows up as a diagnostic.
@@ -645,6 +646,7 @@ describe('skill-hub routes', () => {
     expect(body.ok).toBe(true)
     expect(body.skills).toHaveLength(2)
     expect(body.skills[0].writable).toBe(true)
+    expect(body.skills[0].path).toBe(demoPath)
     expect(body.skills[1].writable).toBe(false)
     expect(body.diagnostics).toHaveLength(1)
     expect(body.diagnostics[0].reason).toBe('missing YAML frontmatter (--- block)')
@@ -657,6 +659,88 @@ describe('skill-hub routes', () => {
     expect(body.announcement.chars).toBe('demo-skill'.length + 'demo'.length + 'bundled-x'.length + 'demo'.length)
     // 短描述不触发截断告警（总量超标本身不再是风险）。
     expect(body.announcement.truncated).toEqual([])
+  })
+
+  it('stamps catalog rows with a persisted first-seen time instead of file birthtime', async () => {
+    // sidecar 里已有的首次出现时间优先于文件 birthtime：技能文件被复制/重装
+    // 换了创建时间，排序依据也不变。
+    await writeFile(statePath(home), JSON.stringify({
+      version: STORE_VERSION,
+      disabled: [],
+      firstSeen: { 'demo-skill': 12345 },
+    }), 'utf8')
+    skills.snapshot = async () => ({
+      skills: [summary({ source: 'user-dsh' }), summary({ name: 'new-skill', source: 'user-dsh' })],
+      complete: true,
+    })
+    const res = new FakeResponse()
+    await routeFor(SKILL_HUB_API.catalog).handler(fakeReq('GET', SKILL_HUB_API.catalog), res as never)
+    expect(res.status).toBe(200)
+    const body = res.json() as CatalogResponse
+    const byName = new Map(body.skills.map((skill) => [skill.name, skill]))
+    expect(byName.get('demo-skill')?.firstSeenAt).toBe(12345)
+    // 第一次见到的技能：登记本次推断值并落盘。
+    const fresh = byName.get('new-skill')?.firstSeenAt
+    expect(fresh).toBeGreaterThan(0)
+    const persisted = await new SkillHubStore(statePath(home)).listFirstSeen()
+    expect(persisted).toEqual({ 'demo-skill': 12345, 'new-skill': fresh })
+
+    // 第二次读取不会改写已登记的时间。
+    const again = new FakeResponse()
+    await routeFor(SKILL_HUB_API.catalog).handler(fakeReq('GET', SKILL_HUB_API.catalog), again as never)
+    const second = again.json() as CatalogResponse
+    expect(second.skills.find((skill) => skill.name === 'new-skill')?.firstSeenAt).toBe(fresh)
+  })
+
+  it('still serves the catalog when first-seen persistence is blocked by a corrupt sidecar', async () => {
+    await writeFile(statePath(home), 'not json at all', 'utf8')
+    skills.snapshot = async () => ({ skills: [summary()], complete: true })
+    const res = new FakeResponse()
+    await routeFor(SKILL_HUB_API.catalog).handler(fakeReq('GET', SKILL_HUB_API.catalog), res as never)
+    expect(res.status).toBe(200)
+    expect((res.json() as CatalogResponse).skills[0]?.firstSeenAt).toBeGreaterThan(0)
+  })
+
+  it('stores personal notes in the sidecar only and returns them with catalog and detail', async () => {
+    const skillFile = join(home, 'skills', 'demo-skill', 'SKILL.md')
+    await mkdir(dirname(skillFile), { recursive: true })
+    const original = manifest('demo-skill')
+    await writeFile(skillFile, original, 'utf8')
+    skills.snapshot = async () => ({ skills: [summary({ source: 'user-dsh' })], complete: true })
+    skills.get = async () => definition({ name: 'demo-skill', source: 'user-dsh', path: skillFile })
+
+    const save = new FakeResponse()
+    await routeFor(SKILL_HUB_API.note).handler(fakeReq('POST', SKILL_HUB_API.note, { name: 'demo-skill', note: '  这个用于视频剪辑\n先别删  ' }), save as never)
+    expect(save.status).toBe(200)
+    expect(save.json()).toEqual({ ok: true, name: 'demo-skill', note: '这个用于视频剪辑\n先别删' })
+    // 备注只写 sidecar：SKILL.md 一个字节都不动。
+    expect(await readFile(skillFile, 'utf8')).toBe(original)
+
+    const cat = new FakeResponse()
+    await routeFor(SKILL_HUB_API.catalog).handler(fakeReq('GET', SKILL_HUB_API.catalog), cat as never)
+    expect((cat.json() as CatalogResponse).skills[0]?.note).toBe('这个用于视频剪辑\n先别删')
+    const det = new FakeResponse()
+    await routeFor(SKILL_HUB_API.skill).handler(fakeReq('GET', SKILL_HUB_API.skill + '?name=demo-skill'), det as never)
+    expect((det.json() as { skill: SkillDetail }).skill.note).toBe('这个用于视频剪辑\n先别删')
+    expect(await new SkillHubStore(statePath(home)).getNote('demo-skill')).toBe('这个用于视频剪辑\n先别删')
+
+    // 空串/纯空白清空备注，目录与详情随之不再携带该字段。
+    const clear = new FakeResponse()
+    await routeFor(SKILL_HUB_API.note).handler(fakeReq('POST', SKILL_HUB_API.note, { name: 'demo-skill', note: '   ' }), clear as never)
+    expect(clear.json()).toEqual({ ok: true, name: 'demo-skill', note: '' })
+    expect(await new SkillHubStore(statePath(home)).getNote('demo-skill')).toBeUndefined()
+    const cleared = new FakeResponse()
+    await routeFor(SKILL_HUB_API.catalog).handler(fakeReq('GET', SKILL_HUB_API.catalog), cleared as never)
+    expect((cleared.json() as CatalogResponse).skills[0]?.note).toBeUndefined()
+  })
+
+  it('rejects a note request without a name or with a non-string note', async () => {
+    const missing = new FakeResponse()
+    await routeFor(SKILL_HUB_API.note).handler(fakeReq('POST', SKILL_HUB_API.note, { note: 'x' }), missing as never)
+    expect(missing.status).toBe(400)
+    const badType = new FakeResponse()
+    await routeFor(SKILL_HUB_API.note).handler(fakeReq('POST', SKILL_HUB_API.note, { name: 'demo-skill', note: 42 }), badType as never)
+    expect(badType.status).toBe(400)
   })
 
   it('forwards the cwd query to the registry snapshot', async () => {
