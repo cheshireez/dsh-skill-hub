@@ -112,6 +112,7 @@ export function apply(ctx: ClientContext): void {
   // (single form instance, so slash-dots keeps one subscription).
   const scope = ctx.configForms.get<HubSettingsValue>(HUB_ENTRY_ID)
   const settingsCard = new SkillHubSettingsCardController(scope)
+  ctx.effect(() => () => { settingsCard.dispose() }, 'dsh-skill-hub: settings form')
 
   // Chat `/` 菜单技能圆点：为每个候选行加可调用性圆点（蓝=模型可调，绿=仅用户），颜色与面板图例同步；仅装饰，不自动预填 "/"
   // inject 含 inputTriggers 保证 fiber 就绪后再 wrap，slash-dots 内的 undefined 防御仅用于单元测试 mock

@@ -19,7 +19,7 @@ import { createRequire } from 'node:module'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { errorText } from './error-text.ts'
-import { apiHeaders, rateLimitResetAt } from './repo.ts'
+import { apiHeaders, githubRequestSignal, rateLimitResetAt, readBoundedJson } from './repo/github-client.ts'
 import type { UpdateCheckResponse } from './protocol.ts'
 
 /** Repository checked for releases. Keep in sync with package.json. */
@@ -123,14 +123,18 @@ async function checkRegistry(fetchImpl: typeof fetch): Promise<string | null> {
       // `accept-encoding: identity` 与 GitHub 走同一条规矩：代理会丢掉
       // `content-encoding` 而 body 仍是 gzip，声明不需要压缩就绕开这条链路。
       headers: { accept: 'application/json', 'accept-encoding': 'identity' },
+      signal: githubRequestSignal(),
     })
   } catch {
     return null
   }
-  if (!response.ok) return null
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    return null
+  }
   let payload: unknown
   try {
-    payload = await response.json()
+    payload = await readBoundedJson(response)
   } catch {
     return null
   }
@@ -155,18 +159,23 @@ async function checkGithubRelease(repo: string, fetchImpl: typeof fetch, current
       // apiHeaders() 而非手写等价物：它带上 `accept-encoding: identity`，
       // 缺了它在「启动环境带代理」时响应会变成解不开的 gzip（见 github-client.ts）。
       headers: apiHeaders(),
+      signal: githubRequestSignal(),
     })
   } catch (error) {
     return failure(errorText(error))
   }
 
-  if (response.status === 404) return failure('no release published yet')
+  if (response.status === 404) {
+    await response.body?.cancel().catch(() => undefined)
+    return failure('no release published yet')
+  }
 
   if (!response.ok) {
     // Rate-limit exhaustion gets a friendlier message with the reset time.
     // The header parsing lives in github-client so the repo layer and this
     // check can never disagree on what counts as exhaustion.
     const resetAt = rateLimitResetAt(response)
+    await response.body?.cancel().catch(() => undefined)
     if (resetAt !== undefined) {
       return failure('github rate limit reached; retry after ' + resetAt.toLocaleTimeString() + ' or set GITHUB_TOKEN')
     }
@@ -175,7 +184,7 @@ async function checkGithubRelease(repo: string, fetchImpl: typeof fetch, current
 
   let payload: unknown
   try {
-    payload = await response.json()
+    payload = await readBoundedJson(response)
   } catch (error) {
     return failure(error instanceof Error ? error.message : 'invalid GitHub response')
   }
@@ -196,13 +205,27 @@ async function checkGithubRelease(repo: string, fetchImpl: typeof fetch, current
   }
 
   const latestVersion = `${parsed[0]}.${parsed[1]}.${parsed[2]}`
+  const fallbackUrl = releaseUrl(repo, latestVersion)
   return {
     ok: true,
     currentVersion,
     latestVersion,
     updateAvailable: isUpdateAvailable(currentVersion, latestVersion),
-    url: typeof record.html_url === 'string' ? record.html_url : releaseUrl(repo, latestVersion),
+    url: safeReleaseUrl(record.html_url, repo) ?? fallbackUrl,
     source: 'github',
+  }
+}
+
+/** Only accept a GitHub release URL for the expected repository. */
+function safeReleaseUrl(candidate: unknown, repo: string): string | undefined {
+  if (typeof candidate !== 'string') return undefined
+  try {
+    const url = new URL(candidate)
+    if (url.protocol !== 'https:' || url.hostname !== 'github.com') return undefined
+    if (!url.pathname.startsWith('/' + repo + '/')) return undefined
+    return url.href
+  } catch {
+    return undefined
   }
 }
 

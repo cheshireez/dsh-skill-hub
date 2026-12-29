@@ -28,7 +28,6 @@ export function MarketView(props: { hub: SkillHubState }): JSX.Element {
   // 打开市场 tab 即拉一次星星/下载数（服务端小时级缓存）。挂载一次即可：
   // hub 对象每次渲染都是新引用，依赖它会让每次渲染都重拉。
   useEffect(() => { void hub.loadMarketStats() }, [])
-  // eslint-disable-next-line react-hooks/exhaustive-deps
 
   // 统一列表：内置目录（未添加 → 描述+添加按钮；已添加 → 完整行）在前，
   // 自定义市场源（不在内置目录里）随后。同一个仓库不会出现两次。

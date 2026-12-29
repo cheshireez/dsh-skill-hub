@@ -69,15 +69,39 @@ describe('scanForeignSkills', () => {
     expect(await scanForeignSkills(home)).toEqual([])
   })
 
-  it('discovers symlinked agent roots and merges one real file into a single row', async () => {
-    // cc-switch 式集中管理：真实文件只有一份，多个 agent 根软链到它。
+  it('skips symlinked skill directories, discovery files, and flat skills', async () => {
     const real = join(home, 'shared', 'review')
     await mkdir(real, { recursive: true })
     await writeFile(join(real, 'SKILL.md'), '---\nname: review\ndescription: Shared review skill\n---\nbody\n', 'utf8')
+
+    // 顶层技能目录是软链
+    const claudeRoot = join(home, '.claude', 'skills')
+    await mkdir(claudeRoot, { recursive: true })
+    await symlink(real, join(claudeRoot, 'review'))
+
+    // 扁平技能文件是软链
+    const realFlat = join(home, 'shared-flat.md')
+    await writeFile(realFlat, '---\nname: flat-link\ndescription: Flat link skill\n---\nbody\n', 'utf8')
+    const codexRoot = join(home, '.codex', 'skills')
+    await mkdir(codexRoot, { recursive: true })
+    await symlink(realFlat, join(codexRoot, 'flat-link.md'))
+
+    // 真实技能目录里的 SKILL.md 是软链
+    const discoveryDir = join(home, '.cursor', 'skills', 'discovery-link')
+    await mkdir(discoveryDir, { recursive: true })
+    await symlink(join(real, 'SKILL.md'), join(discoveryDir, 'SKILL.md'))
+
+    expect(await scanForeignSkills(home)).toEqual([])
+  })
+
+  it('merges the same real skill when whole agent roots are symlinked to one store', async () => {
+    const store = join(home, 'shared-store')
+    const real = join(store, 'review')
+    await mkdir(real, { recursive: true })
+    await writeFile(join(real, 'SKILL.md'), '---\nname: review\ndescription: Shared review skill\n---\nbody\n', 'utf8')
     for (const agent of ['.claude', '.codex', '.gemini']) {
-      const root = join(home, agent, 'skills')
-      await mkdir(root, { recursive: true })
-      await symlink(real, join(root, 'review'))
+      await mkdir(join(home, agent), { recursive: true })
+      await symlink(store, join(home, agent, 'skills'))
     }
 
     const skills = await scanForeignSkills(home)
@@ -145,6 +169,61 @@ describe('importForeignSkill', () => {
     const [skill] = await scanForeignSkills(home)
     await expect(importForeignSkill(skill!, targetRoot)).rejects.toThrow(/invisible Unicode tag/)
     await expect(readFile(join(targetRoot, 'sneaky', 'SKILL.md'), 'utf8')).rejects.toThrow()
+  })
+
+  it('refuses a symlinked directory or discovery file even when handed a descriptor directly', async () => {
+    const real = join(home, 'shared', 'linked')
+    await mkdir(real, { recursive: true })
+    await writeFile(join(real, 'SKILL.md'), '---\nname: linked\ndescription: Linked skill for tests\n---\nbody\n', 'utf8')
+
+    const linkedDir = join(home, '.claude', 'skills', 'linked')
+    await mkdir(dirname(linkedDir), { recursive: true })
+    await symlink(real, linkedDir)
+    await expect(importForeignSkill({
+      name: 'linked',
+      description: 'Linked skill for tests',
+      agent: 'claude-code',
+      path: join(linkedDir, 'SKILL.md'),
+      directory: linkedDir,
+      kind: 'directory',
+      existing: false,
+      scope: 'user',
+    }, targetRoot)).rejects.toThrow(/symbolic link/)
+
+    const discoveryDir = join(home, '.cursor', 'skills', 'discovery-link')
+    await mkdir(discoveryDir, { recursive: true })
+    const discoveryPath = join(discoveryDir, 'SKILL.md')
+    await symlink(join(real, 'SKILL.md'), discoveryPath)
+    await expect(importForeignSkill({
+      name: 'discovery-link',
+      description: 'Linked skill for tests',
+      agent: 'cursor',
+      path: discoveryPath,
+      directory: discoveryDir,
+      kind: 'directory',
+      existing: false,
+      scope: 'user',
+    }, targetRoot)).rejects.toThrow(/symbolic link/)
+
+    const flatLink = join(home, '.codex', 'skills', 'flat-link.md')
+    await mkdir(dirname(flatLink), { recursive: true })
+    const realFlat = join(home, 'shared', 'flat-link.md')
+    await writeFile(realFlat, '---\nname: flat-link\ndescription: Flat link skill\n---\nbody\n', 'utf8')
+    await symlink(realFlat, flatLink)
+    await expect(importForeignSkill({
+      name: 'flat-link',
+      description: 'Flat link skill',
+      agent: 'codex',
+      path: flatLink,
+      directory: dirname(flatLink),
+      kind: 'flat',
+      existing: false,
+      scope: 'user',
+    }, targetRoot)).rejects.toThrow(/symbolic link/)
+
+    await expect(readFile(join(targetRoot, 'linked', 'SKILL.md'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(targetRoot, 'discovery-link', 'SKILL.md'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(targetRoot, 'flat-link', 'SKILL.md'), 'utf8')).rejects.toThrow()
   })
 
   it('does not follow symlinks out of the external skill, and reports the skip', async () => {

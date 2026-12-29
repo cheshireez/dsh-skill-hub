@@ -45,6 +45,27 @@ describe('SkillHubApi outbound boundary (issue #18)', () => {
     expect(JSON.parse(seenBody ?? '{}')).toEqual({ name: 'proj-skill', enabled: false, cwd: '/repo' })
   })
 
+  it('sends catalogCwd separately from the action cwd', async () => {
+    const seenBodies: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      seenBodies.push(JSON.parse(typeof init?.body === 'string' ? init.body : '{}'))
+      return new Response(JSON.stringify({ ok: true, catalog: { skills: [], disabled: [], diagnostics: [], complete: true } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    const api = new SkillHubApi()
+    await api.toggle('dup', false, { cwd: '/ws/a', catalogCwd: '/ws/a' })
+    await api.toggle('dup', false, { catalogCwd: '/ws/a' })
+    await api.toggleBatch(['dup'], true, { catalogCwd: '/ws/a' })
+    expect(seenBodies).toEqual([
+      { name: 'dup', enabled: false, cwd: '/ws/a', catalogCwd: '/ws/a' },
+      { name: 'dup', enabled: false, catalogCwd: '/ws/a' },
+      { names: ['dup'], enabled: true, catalogCwd: '/ws/a' },
+    ])
+  })
+
   it('sends every request through the resolved URL, prefix included', async () => {
     vi.stubGlobal('document', { baseURI: 'https://host.example.com/app/dsh/' })
     const seen: string[] = []
@@ -114,5 +135,28 @@ describe('fetchWithTimeout (market scan abort)', () => {
     await vi.advanceTimersByTimeAsync(50_000)
     await assertion
     expect(aborted).toBe(true)
+  })
+
+  it('keeps the timeout armed while the response body is still being read', async () => {
+    vi.useFakeTimers()
+    stubChineseDocument()
+    let bodyStarted = false
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      const signal = init?.signal
+      const body = new ReadableStream({
+        start(controller) {
+          bodyStarted = true
+          signal?.addEventListener('abort', () => { controller.error(signal.reason ?? new Error('aborted')) }, { once: true })
+        },
+      })
+      return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    const api = new SkillHubApi()
+    const pending = api.catalog()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bodyStarted).toBe(true)
+    const assertion = expect(pending).rejects.toThrow('请求超时（10 秒）')
+    await vi.advanceTimersByTimeAsync(10_000)
+    await assertion
   })
 })

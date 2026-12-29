@@ -202,7 +202,16 @@ describe('plugin lifecycle (issues #19, #24)', () => {
   afterEach(async () => {
     if (originalHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = originalHome
-    await rm(home, { recursive: true, force: true })
+    // apply() kicks off fire-and-forget startup migrations that lazily create
+    // and atomically write the sidecar on first store access. A fast test can
+    // reach teardown while that write is still renaming into the temp home;
+    // a plain rm then fails with ENOTEMPTY (seen once in CI-shaped parallel
+    // runs). Give the write a tick to settle, retry ENOTEMPTY, and remove
+    // once more to reap anything that landed right after the first pass.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
   })
 
   it('mounts the announced section and route family once for an active fiber', () => {

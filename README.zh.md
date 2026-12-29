@@ -49,7 +49,7 @@ dsh 0.3 的兼容面（已在 `0.3.0-rc.4` 上 typecheck 通过）：`/api` 信�
 - **skills.sh 搜索** — 在内置目录之外按技能名搜索 [skills.sh](https://skills.sh) 索引，结果显示仓库与安装次数，每行两个动作：**安装**直装这一个技能（一步到位，但**不跟踪上游更新** —— 上游只给技能目录名、不给它在仓库里的路径，登记不了来源）；**加为源**把仓库登记为市场源并立即扫描，之后的更新跟踪、版本钉选、回收站与手工添加的源完全一致。两条路都过同一套内容审计。请求走服务端代理（上游没有 CORS 头，也不该把用户出口 IP 交给第三方），`source` 与包内路径都在服务端按严格形态校验后才使用。
 - **跟踪更新** — 导入的技能记录 repo+commit 快照。检查全部/一键全更（同时覆盖新发布与技能更新）；每源徽章（已装/可更新/上游已删/新版本）。有新发布时点「更新」会**先把钉版推到该发布再同步**（想留在旧版就点版本徽章手动钉住）。同步弹窗默认只勾选上游实际变化的技能，本地改过的技能会标出并提示覆盖；上游删除跟进移入回收站，恢复保留来源与角色归属。
 - **本地改动检测** — 落盘后立刻采集整个技能的内容哈希（路径+大小+内容），检查时与记录比对：不一致的技能挂「本地改动 N 个」徽章，同步确认弹窗里逐个标出会被覆盖的那几个。旧记录没有哈希时按「未知」处理，不误报。
-- **从其他 Agent 导入** — 只读扫描 Claude Code / Codex / WorkBuddy / Cursor / Gemini CLI / Copilot / OpenCode / Goose 的技能目录，两层：**用户级**（`~/.claude/skills` 等）收进 `~/.dsh/skills`，**项目级**（`<projectRoot>/.claude/skills` 等，项目根从已登记工作区推出）收进该项目的 `.dsh/skills`。原目录不受影响；扁平技能统一落成目录包；同样过内容审计与体积上限。多个 agent 目录软链到同一份文件（cc-switch 式集中管理）时按真实路径合并成一条，并标出「也在」哪些 agent；WorkBuddy 的 `workbuddy.json` 或 `SKILL.md` frontmatter 里的展示名/简介会映射到本插件的展示名与短描述，`_skillhub_meta.json` 里指向原安装目录的绝对路径与外链在副本中剥掉。
+- **从其他 Agent 导入** — 只读扫描 Claude Code / Codex / WorkBuddy / Cursor / Gemini CLI / Copilot / OpenCode / Goose 的技能目录，两层：**用户级**（`~/.claude/skills` 等）收进 `~/.dsh/skills`，**项目级**（`<projectRoot>/.claude/skills` 等，项目根从已登记工作区推出）收进该项目的 `.dsh/skills`。原目录不受影响；扁平技能统一落成目录包；同样过内容审计与体积上限。外部根里的顶层技能目录、扁平技能文件或 `SKILL.md` 自身若是符号链接会被跳过，不跟随软链导入；多个 agent 根整体软链到同一份存储时按真实路径合并成一条，并标出「也在」哪些 agent；WorkBuddy 的 `workbuddy.json` 或 `SKILL.md` frontmatter 里的展示名/简介会映射到本插件的展示名与短描述，`_skillhub_meta.json` 里指向原安装目录的绝对路径与外链在副本中剥掉。
 - **项目技能开关** — 项目技能可以停用，方式是**模型调用覆盖**（invocation override）：hub 在每个 agent 的技能层里再注册一次自己的 provider，用同名条目把宿主原生条目盖掉，把该技能的 `modelInvocable` 压成 false —— 模型不再自动调用，「/技能名」手动调用保留，**项目文件一个字节都不动**（git 仓库零污染）。停用状态存在 hub 的 sidecar 里，开关即写即生效；再点一次恢复。
 - **从 ZIP 导入** — 选一个 `.zip`：包内每个含 `SKILL.md` 的目录算一个技能，整包是一个技能还是技能集合都支持，逐个独立成败、逐个过内容审计。解压前先拦路径穿越、符号链接、加密包、ZIP64 与解压炸弹；落盘走临时目录 + 原子改名，失败不留半成品；同名已启用的跳过，只有禁用占位或空壳才移入回收站让位（可恢复）。
 - **统计** — 会话日志的调用次数+最近使用，分组头汇总；窗口与扫描间隔在设置卡片实时可调。
@@ -122,7 +122,7 @@ GitHub 仓库 ──扫描/导入──▶ ~/.dsh/skills
 
 ```bash
 npm run typecheck  # tsc --noEmit
-npm test           # 543 tests, 26 suites
+npm test           # 702 tests, 36 suites
 npm run build      # tsc + tsdown → lib/index.js + lib/client.js
 ```
 

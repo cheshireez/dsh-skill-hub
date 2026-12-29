@@ -141,6 +141,50 @@ describe('checkLatestRelease — 数据源', () => {
     expect(result.latestVersion).toBeNull()
     expect(result.error).toBe('network down')
   })
+
+  it('passes an abort signal to both registry and GitHub outbound requests', async () => {
+    const seen: Array<AbortSignal | null | undefined> = []
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(init?.signal)
+      if (String(input).includes('registry.npmjs.org')) throw new Error('registry down')
+      return githubTag('v9.9.9')()
+    }) as typeof fetch
+    const result = await checkLatestRelease(REPO, fetchImpl, { refresh: true })
+    expect(result.source).toBe('github')
+    expect(seen).toHaveLength(2)
+    expect(seen.every((signal) => signal instanceof AbortSignal)).toBe(true)
+  })
+
+  it('refuses oversized registry and GitHub response bodies', async () => {
+    const oversized = () => new Response('{}', { status: 200, headers: { 'content-length': String(999_999_999) } })
+    const fallback = await checkLatestRelease(REPO, routedFetch({
+      registry: oversized,
+      github: githubTag('v9.9.9'),
+    }), { refresh: true })
+    expect(fallback.source).toBe('github')
+    expect(fallback.latestVersion).toBe('9.9.9')
+
+    const failed = await checkLatestRelease(REPO, routedFetch({
+      registry: oversized,
+      github: oversized,
+    }), { refresh: true })
+    expect(failed.latestVersion).toBeNull()
+    expect(failed.error).toContain('byte limit')
+  })
+
+  it('ignores a release html_url outside the expected GitHub repository', async () => {
+    for (const htmlUrl of [
+      'https://evil.example/' + REPO + '/releases/tag/v9.9.9',
+      'https://github.com/other/repo/releases/tag/v9.9.9',
+      'javascript:alert(1)',
+    ]) {
+      const result = await checkLatestRelease(REPO, routedFetch({
+        registry: () => { throw new Error('registry down') },
+        github: () => new Response(JSON.stringify({ tag_name: 'v9.9.9', html_url: htmlUrl }), { status: 200 }),
+      }), { refresh: true })
+      expect(result.url).toBe('https://github.com/' + REPO + '/releases/tag/v9.9.9')
+    }
+  })
 })
 
 describe('checkLatestRelease — 缓存', () => {

@@ -214,6 +214,17 @@ describe('trashSkill / restoreSkill', () => {
       .rejects.toThrow(/writable skill path/)
   })
 
+  it('refuses a trashed entry outside the hub roots or with an invalid target name', async () => {
+    await expect(restoreSkill({ name: 'x', path: '/tmp/.trash/x-1', movedAt: 1 }, home))
+      .rejects.toThrow(/not a hub trashed skill path/)
+    await expect(restoreSkill({
+      name: 'x',
+      path: join(home, 'skills', '.trash', 'x-1'),
+      movedAt: 1,
+      sourcePath: join(home, 'skills', 'other'),
+    }, home)).rejects.toThrow(/not a restorable skill path/)
+  })
+
   it('permanently clears a trashed skill', async () => {
     const trashDir = join(home, 'skills', '.trash', 'gone-1')
     await mkdir(trashDir, { recursive: true })

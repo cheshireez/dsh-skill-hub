@@ -47,13 +47,22 @@ export function useMarketFlow(
   const [removeMarketDialog, setRemoveMarketDialog] = useState<string | null>(null)
   /** 批量更新防重入：按钮被连点或两个窗口同时触发时只跑一轮。 */
   const updatingAllRef = useRef(false)
+  const marketSeqRef = useRef(0)
+  const marketCheckSeqRef = useRef(0)
+  const versionSeqRef = useRef(0)
+  const skillsShSeqRef = useRef(0)
+  const syncBusyRef = useRef(false)
+  const versionBusyRef = useRef(false)
 
   /** 加载市场源列表。 */
   const loadMarket = useCallback(async (): Promise<void> => {
+    const seq = ++marketSeqRef.current
     try {
       const next = await api.market()
+      if (seq !== marketSeqRef.current) return
       setMarketState({ status: 'ready', repos: next.repos })
     } catch (error) {
+      if (seq !== marketSeqRef.current) return
       setMarketState({ status: 'error', repos: [] })
       shared.fail(errorMessage(error))
     }
@@ -65,7 +74,6 @@ export function useMarketFlow(
   const {
     repoDiscoverState, scanningRepo, repoSelected, repoImporting, repoResult, importJobId,
     branchChoice, branchBusy, setBranchChoice, setRepoSelected,
-    setRepoDiscoverState, setScanningRepo, setRepoResult,
     scanRepo, confirmBranchChoice, toggleRepoSelected, importRepo, cancelImport, clearScan,
   } = repoImport
 
@@ -78,26 +86,14 @@ export function useMarketFlow(
       const result = await api.addMarketSource(value)
       setMarketState({ status: 'ready', repos: result.repos })
       setNewSourceName('')
-      setRepoResult(null)
-      setRepoSelected(new Set())
       // 用服务端回传的归一化 slug 扫描（URL/owner@repo 输入都能对上记录）。
       // 不能猜 `repos` 的位置：重复添加一个已存在的源只改它的 ref、不重排，
-      // 取末位会扫到另一个源。
-      const slug = result.repo
-      setScanningRepo(slug)
-      setRepoDiscoverState({ status: 'scanning' })
-      try {
-        const data = await api.repoDiscover(slug)
-        setRepoDiscoverState({ status: 'ready', data })
-      } catch (error) {
-        setRepoDiscoverState({ status: 'error', message: errorMessage(error) })
-      } finally {
-        setScanningRepo(null)
-      }
+      // 取末位会扫到另一个源。scanRepo 自带请求序号，旧扫描不会覆盖新状态。
+      await scanRepo(result.repo)
     } catch (error) {
       shared.fail(errorMessage(error))
     }
-  }, [api, shared])
+  }, [api, scanRepo, shared])
 
   /** 手动输入框的添加动作。 */
   const addMarketSource = useCallback(async (): Promise<void> => {
@@ -138,11 +134,13 @@ export function useMarketFlow(
 
   const openVersionDialog = useCallback(async (repo: string): Promise<void> => {
     const current = marketState.repos.find((item) => item.repo === repo)?.ref
+    const seq = ++versionSeqRef.current
     setVersionDialog({ repo, ...(current !== undefined ? { current } : {}), releases: [], branches: [], selected: current ?? '', custom: '', loading: true })
     shared.clearFail()
     try {
       const data = await api.marketSourceVersions(repo)
-      setVersionDialog({
+      if (seq !== versionSeqRef.current) return
+      setVersionDialog((previous) => previous?.repo !== repo || !previous.loading ? previous : {
         repo,
         ...(data.current !== undefined ? { current: data.current } : {}),
         releases: data.releases,
@@ -152,15 +150,18 @@ export function useMarketFlow(
         loading: false,
       })
     } catch (error) {
+      if (seq !== versionSeqRef.current) return
       shared.fail(errorMessage(error))
-      setVersionDialog(null)
+      setVersionDialog((previous) => previous?.repo === repo ? null : previous)
     }
   }, [api, marketState, shared])
 
   const confirmVersionDialog = useCallback(async (): Promise<void> => {
-    if (versionDialog === null) return
+    if (versionDialog === null || versionBusyRef.current) return
     const ref = versionDialog.custom.trim() !== '' ? versionDialog.custom.trim() : versionDialog.selected
     if (ref === '') return
+    versionBusyRef.current = true
+    versionSeqRef.current += 1
     setVersionBusy(true)
     await runFlow(shared, async () => {
       const repo = versionDialog.repo
@@ -176,14 +177,19 @@ export function useMarketFlow(
       setVersionDialog(null)
       await loadMarket()
       await scanRepo(repo)
-    }, () => setVersionBusy(false))
+    }, () => {
+      versionBusyRef.current = false
+      setVersionBusy(false)
+    })
   }, [api, versionDialog, loadMarket, scanRepo, shared])
 
   /** 检查所有市场源的上游更新（服务端节流）。节流结果保留旧的检查结果，
    * 避免「刚刚检查过」把上一次发现的更新覆盖成「已是最新」。 */
   const checkMarket = useCallback(async (): Promise<void> => {
+    const seq = ++marketCheckSeqRef.current
     try {
       const result = await api.marketCheck()
+      if (seq !== marketCheckSeqRef.current) return
       setMarketCheck((previous) => {
         const next: Record<string, MarketCheckResult> = { ...previous }
         for (const item of result.results) {
@@ -194,6 +200,7 @@ export function useMarketFlow(
         return next
       })
     } catch (error) {
+      if (seq !== marketCheckSeqRef.current) return
       shared.fail(errorMessage(error))
     }
   }, [api, shared])
@@ -249,9 +256,10 @@ export function useMarketFlow(
 
   /** 批量更新本地技能到市场源当前版本（复用来源同步路径）。 */
   const confirmMarketSync = useCallback(async (): Promise<void> => {
-    if (marketSyncDialog === null) return
+    if (marketSyncDialog === null || syncBusyRef.current) return
     const repo = marketSyncDialog.repo
     const selected = [...marketSyncDialog.selected]
+    syncBusyRef.current = true
     setSyncBusy(true)
     await runFlow(shared, async () => {
       const issues: string[] = []
@@ -275,7 +283,10 @@ export function useMarketFlow(
       await checkSources(repo)
       void checkMarket()
       if (issues.length > 0) shared.fail(issues.join('\n'))
-    }, () => setSyncBusy(false))
+    }, () => {
+      syncBusyRef.current = false
+      setSyncBusy(false)
+    })
   }, [api, marketSyncDialog, reloadCatalog, reloadGroups, reloadSources, checkSources, checkMarket, shared])
 
   /**
@@ -359,18 +370,25 @@ export function useMarketFlow(
   /** 在 skills.sh 索引里搜技能。上游要求至少 2 个字符，短查询直接不发。 */
   const runSkillsShSearch = useCallback(async (): Promise<void> => {
     const query = skillsShQuery.trim()
-    if (query.length < 2) return
+    if (query.length < 2) {
+      skillsShSeqRef.current += 1
+      return
+    }
+    const seq = ++skillsShSeqRef.current
     setSkillsShState({ status: 'loading', skills: [] })
     try {
       const result = await api.searchSkillsSh(query)
+      if (seq !== skillsShSeqRef.current) return
       setSkillsShState({ status: 'ready', skills: result.skills })
     } catch (error) {
+      if (seq !== skillsShSeqRef.current) return
       setSkillsShState({ status: 'error', skills: [], message: errorMessage(error) })
     }
   }, [api, skillsShQuery])
 
   /** 正在直装的技能键（`source/skillId`）；同时只允许一个，避免并发写同名目录。 */
   const [skillsShInstalling, setSkillsShInstalling] = useState<string | null>(null)
+  const skillsShInstallRef = useRef(false)
 
   /**
    * 直装 skills.sh 里的单个技能。
@@ -380,6 +398,8 @@ export function useMarketFlow(
    * 已存在）原样透出 —— 用户需要知道是被审计拒了还是重名了。
    */
   const installSkillsSh = useCallback(async (source: string, skillId: string): Promise<void> => {
+    if (skillsShInstallRef.current) return
+    skillsShInstallRef.current = true
     const key = source + '/' + skillId
     setSkillsShInstalling(key)
     shared.clearFail()
@@ -394,6 +414,7 @@ export function useMarketFlow(
     } catch (error) {
       shared.fail(errorMessage(error))
     } finally {
+      skillsShInstallRef.current = false
       setSkillsShInstalling(null)
     }
   }, [api, reloadCatalog, shared])

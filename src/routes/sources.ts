@@ -36,9 +36,11 @@ import { mapConcurrent } from '../concurrency.ts'
 import {
   buildCollections,
   homeOf,
+  knownSkillNames,
   pathExists,
   readString,
   readStrings,
+  workspaceEntries,
   writeError,
   writeJson,
   type RouteSpec,
@@ -356,6 +358,14 @@ export function sourceRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
           writeError(res, 409, 'skill already exists: ' + name)
           return
         }
+        const targetRoot = rootOfPath(target, home)
+        if (targetRoot !== undefined) {
+          const occupancy = await occupancyOf(rootPath(targetRoot, home), name)
+          if (occupancy.enabled.length > 0 || occupancy.disabled.length > 0 || occupancy.bareDir !== undefined) {
+            writeError(res, 409, 'skill already exists: ' + name)
+            return
+          }
+        }
         const path = await restoreSkill(entry, home)
         // 恢复来源归属（入回收站前快照的来源记录）与角色成员，否则恢复后
         // 的技能会变成「个人技能」并脱离原角色。
@@ -377,6 +387,11 @@ export function sourceRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
       methods: ['POST'],
       handler: async ({ res }) => {
         const home = homeOf(deps)
+        const activeNames = await knownSkillNames(deps)
+        for (const workspace of await workspaceEntries(home)) {
+          const snapshot = await deps.skills.snapshot({ cwd: workspace.path })
+          for (const skill of snapshot.skills) activeNames.add(skill.name)
+        }
         const entries = await deps.store.listTrash()
         const deleted: string[] = []
         const removedPaths: string[] = []
@@ -384,8 +399,9 @@ export function sourceRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         for (const entry of entries) {
           try {
             await clearTrash(entry, home)
-            // A permanently deleted skill must not linger in user groups.
-            await deps.store.removeSkillFromTags(entry.name)
+            // A permanently deleted skill must not linger in user groups, but a
+            // same-named active/disabled skill elsewhere still owns its tags.
+            if (!activeNames.has(entry.name)) await deps.store.removeSkillFromTags(entry.name)
             deleted.push(entry.name)
             removedPaths.push(entry.path)
           } catch (error) {

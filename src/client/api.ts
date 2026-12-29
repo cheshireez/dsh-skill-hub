@@ -155,7 +155,12 @@ const NETWORK_TIMEOUT_MS = 60_000
  */
 const UPDATE_APPLY_TIMEOUT_MS = 240_000
 
-async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, ms = DEFAULT_TIMEOUT_MS): Promise<Response> {
+async function fetchJsonWithTimeout<T>(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  ms: number,
+  read: (response: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController()
   // `abort()` 不传 reason 时，Chromium 抛
   // DOMException('signal is aborted without reason', 'AbortError')，
@@ -171,14 +176,27 @@ async function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit, ms
   // made every in-flight request impossible to cancel from the caller side.
   const signal = caller != null ? AbortSignal.any([caller, controller.signal]) : controller.signal
   try {
-    return await fetch(typeof input === 'string' ? resolveApiUrl(input) : input, { ...init, signal })
+    const response = await fetch(typeof input === 'string' ? resolveApiUrl(input) : input, { ...init, signal })
+    // Keep the timer armed while the body is consumed: fetch() resolves as
+    // soon as headers arrive, so clearing it here would leave a stalled body
+    // (proxy/host) hanging forever.
+    return await read(response)
   } catch (error) {
     if (controller.signal.aborted) throw new SkillHubApiError(tt('err.timeout', { seconds }))
+    if (caller?.aborted === true) throw new SkillHubApiError(tt('err.cancelled'))
     if (error instanceof Error && error.name === 'AbortError') throw new SkillHubApiError(tt('err.cancelled'))
     throw error
   } finally {
     clearTimeout(timer)
   }
+}
+
+function fetchJsonWithTimeoutFor<T>(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  ms = DEFAULT_TIMEOUT_MS,
+): Promise<T> {
+  return fetchJsonWithTimeout(input, init, ms, readJson<T>)
 }
 
 /**
@@ -195,18 +213,16 @@ function writeHeaders(extra: Record<string, string> = {}): Record<string, string
 export class SkillHubApi {
   /** One GET round trip (query already encoded by the caller). */
   private async get<T>(path: string, query = '', ms?: number): Promise<T> {
-    const response = await fetchWithTimeout(path + query, undefined, ms)
-    return readJson<T>(response)
+    return fetchJsonWithTimeoutFor<T>(path + query, undefined, ms)
   }
 
   /** One POST round trip (body omitted for routes that take none). */
   private async post<T>(path: string, body?: unknown, ms?: number): Promise<T> {
-    const response = await fetchWithTimeout(path, {
+    return fetchJsonWithTimeoutFor<T>(path, {
       method: 'POST',
       headers: writeHeaders(body !== undefined ? { 'content-type': 'application/json' } : {}),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }, ms)
-    return readJson<T>(response)
   }
 
   /** Catalog lookup options (cwd selects a workspace's project skills). */
@@ -233,9 +249,15 @@ export class SkillHubApi {
   }
 
   /** Toggle one skill; resolves with the fresh catalog from the route. */
-  async toggle(name: string, enabled: boolean, options?: { cwd?: string }): Promise<CatalogResponse> {
+  async toggle(name: string, enabled: boolean, options?: { cwd?: string; catalogCwd?: string }): Promise<CatalogResponse> {
     const cwd = options?.cwd !== undefined && options.cwd !== '' ? options.cwd : undefined
-    const body = await this.post<ToggleResponse>(SKILL_HUB_API.toggle, { name, enabled, ...(cwd !== undefined ? { cwd } : {}) } satisfies ToggleRequest)
+    const catalogCwd = options?.catalogCwd !== undefined && options.catalogCwd !== '' ? options.catalogCwd : undefined
+    const body = await this.post<ToggleResponse>(SKILL_HUB_API.toggle, {
+      name,
+      enabled,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(catalogCwd !== undefined ? { catalogCwd } : {}),
+    } satisfies ToggleRequest)
     return body.catalog
   }
 
@@ -248,8 +270,15 @@ export class SkillHubApi {
   }
 
   /** Toggle a whole group in one write; resolves with the fresh catalog + failures. */
-  toggleBatch(names: string[], enabled: boolean): Promise<ToggleBatchResponse> {
-    const payload: ToggleBatchRequest = { names, enabled }
+  toggleBatch(names: string[], enabled: boolean, options?: { cwd?: string; catalogCwd?: string }): Promise<ToggleBatchResponse> {
+    const cwd = options?.cwd !== undefined && options.cwd !== '' ? options.cwd : undefined
+    const catalogCwd = options?.catalogCwd !== undefined && options.catalogCwd !== '' ? options.catalogCwd : undefined
+    const payload: ToggleBatchRequest = {
+      names,
+      enabled,
+      ...(cwd !== undefined ? { cwd } : {}),
+      ...(catalogCwd !== undefined ? { catalogCwd } : {}),
+    }
     return this.post<ToggleBatchResponse>(SKILL_HUB_API.toggleBatch, payload)
   }
 
@@ -423,12 +452,11 @@ export class SkillHubApi {
    * 一个几十 MiB 的包不够，而客户端的 10 秒默认值只适合读写状态的请求。
    */
   async importZip(file: Blob): Promise<ZipImportResponse> {
-    const response = await fetchWithTimeout(SKILL_HUB_API.importZip, {
+    return fetchJsonWithTimeoutFor<ZipImportResponse>(SKILL_HUB_API.importZip, {
       method: 'POST',
       headers: writeHeaders({ 'content-type': 'application/zip' }),
       body: await file.arrayBuffer(),
     }, NETWORK_TIMEOUT_MS)
-    return readJson<ZipImportResponse>(response)
   }
 
   /** 检查指定（或全部）来源的上游更新。 */

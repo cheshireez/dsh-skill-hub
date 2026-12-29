@@ -456,6 +456,67 @@ describe('skill-hub routes', () => {
     expect(await readFile(disabledPath, 'utf8')).toContain('user copy')
   })
 
+  it('keeps same-named workspace skills independent across toggles and returns the requesting view', async () => {
+    const wsA = join(dir, 'ws-same-a')
+    const wsB = join(dir, 'ws-same-b')
+    const fileA = join(wsA, '.dsh', 'skills', 'dup', 'SKILL.md')
+    const fileB = join(wsB, '.dsh', 'skills', 'dup', 'SKILL.md')
+    for (const file of [fileA, fileB]) {
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, '---\nname: dup\ndescription: Same name\n---\nbody\n')
+    }
+    await mkdir(join(home, 'storages'), { recursive: true })
+    await writeFile(join(home, 'storages', 'workspace.json'), JSON.stringify({
+      tables: { workspaces: { a: { title: 'Alpha', path: wsA }, b: { title: 'Beta', path: wsB } } },
+    }))
+    const projectEntry = (file: string, source: string): SkillSummary => ({
+      ...summary({ name: 'dup', source, provider: 'skill-hub' }),
+      path: file,
+    } as SkillSummary)
+    deps.skills = {
+      snapshot: async (options?: { cwd?: string }) => {
+        if (options?.cwd === wsA) return { skills: [projectEntry(fileA, 'project-dsh')], complete: true }
+        if (options?.cwd === wsB) return { skills: [projectEntry(fileB, 'project-dsh')], complete: true }
+        return { skills: [], complete: true }
+      },
+      get: async (name: string, options?: { cwd?: string }) => {
+        if (name !== 'dup') return undefined
+        if (options?.cwd === wsA) return definition({ name, source: 'project-dsh', path: fileA })
+        if (options?.cwd === wsB) return definition({ name, source: 'project-dsh', path: fileB })
+        return undefined
+      },
+    }
+
+    // 停用 A：响应目录按 catalogCwd=wsA 只含 A 的行。
+    const offA = new FakeResponse()
+    await routeFor(SKILL_HUB_API.toggle).handler(fakeReq('POST', SKILL_HUB_API.toggle, { name: 'dup', enabled: false, cwd: wsA, catalogCwd: wsA }), offA as never)
+    expect(offA.status).toBe(200)
+    const scopedA = offA.json() as { catalog: CatalogResponse }
+    expect(scopedA.catalog.skills.filter((skill) => skill.name === 'dup')).toMatchObject([{ workspace: wsA, modelOverride: true }])
+    expect(await deps.store.listInvocationOverrides()).toEqual([fileA])
+
+    // 同名 B 仍可单独停用：幂等检查不能拿合并目录里第一行 A 的状态当 B。
+    const offB = new FakeResponse()
+    await routeFor(SKILL_HUB_API.toggle).handler(fakeReq('POST', SKILL_HUB_API.toggle, { name: 'dup', enabled: false, cwd: wsB }), offB as never)
+    expect(offB.status).toBe(200)
+    const merged = offB.json() as { catalog: CatalogResponse }
+    const mergedRows = merged.catalog.skills.filter((skill) => skill.name === 'dup')
+    expect(mergedRows.map((skill) => [skill.workspace, skill.modelOverride])).toEqual([[wsA, true], [wsB, true]])
+    expect((await deps.store.listInvocationOverrides()).sort()).toEqual([fileA, fileB].sort())
+
+    // 再停用 A 已是目标状态：200 no-op，不产生额外写入。
+    const again = new FakeResponse()
+    await routeFor(SKILL_HUB_API.toggle).handler(fakeReq('POST', SKILL_HUB_API.toggle, { name: 'dup', enabled: false, cwd: wsA, catalogCwd: wsA }), again as never)
+    expect(again.status).toBe(200)
+    expect(await deps.store.listInvocationOverrides()).toHaveLength(2)
+
+    // 重新启用 B 只移除 B 的覆盖，A 保持停用。
+    const onB = new FakeResponse()
+    await routeFor(SKILL_HUB_API.toggle).handler(fakeReq('POST', SKILL_HUB_API.toggle, { name: 'dup', enabled: true, cwd: wsB }), onB as never)
+    expect(onB.status).toBe(200)
+    expect(await deps.store.listInvocationOverrides()).toEqual([fileA])
+  })
+
   it('toggles an external read-only skill via invocation override and never touches its file', async () => {
     const externalDir = join(dir, 'external', 'ext-toggle')
     await mkdir(externalDir, { recursive: true })
@@ -888,11 +949,34 @@ describe('skill-hub routes', () => {
     const res = new FakeResponse()
     await routeFor(SKILL_HUB_API.skill).handler(fakeReq('GET', SKILL_HUB_API.skill + '?name=ws-a-skill'), res as never)
     expect(res.status).toBe(200)
-    expect(calls).toEqual(['/ws/a']) // 工作区命中即停，不再回退用户根
+    expect(calls).toEqual([undefined, '/ws/a']) // 先查用户级未命中，再进工作区
     const miss = new FakeResponse()
     await routeFor(SKILL_HUB_API.skill).handler(fakeReq('GET', SKILL_HUB_API.skill + '?name=nope'), miss as never)
     expect(miss.status).toBe(404)
-    expect(calls).toEqual(['/ws/a', '/ws/a', undefined]) // 未命中时回退用户根
+    expect(calls).toEqual([undefined, '/ws/a', undefined, '/ws/a'])
+  })
+
+  it('prefers a user-level detail over a same-named project skill when cwd is omitted', async () => {
+    const projectPath = '/ws/a/.dsh/skills/dup/SKILL.md'
+    const userPath = join(home, 'skills', 'dup', 'SKILL.md')
+    const calls: Array<string | undefined> = []
+    skills.get = async (name: string, options?: { cwd?: string }) => {
+      calls.push(options?.cwd)
+      if (name !== 'dup') return undefined
+      return options?.cwd === '/ws/a'
+        ? definition({ name, source: 'project-dsh', path: projectPath })
+        : definition({ name, source: 'user-dsh', path: userPath })
+    }
+    const userRes = new FakeResponse()
+    await routeFor(SKILL_HUB_API.skill).handler(fakeReq('GET', SKILL_HUB_API.skill + '?name=dup'), userRes as never)
+    expect(userRes.status).toBe(200)
+    expect((userRes.json() as { skill: SkillDetail }).skill.path).toBe(userPath)
+    expect(calls).toEqual([undefined])
+
+    const projectRes = new FakeResponse()
+    await routeFor(SKILL_HUB_API.skill).handler(fakeReq('GET', SKILL_HUB_API.skill + '?name=dup&cwd=%2Fws%2Fa'), projectRes as never)
+    expect((projectRes.json() as { skill: SkillDetail }).skill.path).toBe(projectPath)
+    expect(calls).toEqual([undefined, '/ws/a'])
   })
 
   it('serves skill detail and 404s unknown names', async () => {
@@ -1673,6 +1757,46 @@ describe('skill-hub routes', () => {
     }
   })
 
+  it('rejects a second repo import while one is still running', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('raw.githubusercontent.com')) {
+        return await new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true })
+        })
+      }
+      if (url.includes('git/trees')) {
+        return jsonResponse({ tree: [{ path: 'skills/code-review/SKILL.md', type: 'blob', size: 60 }] })
+      }
+      if (url.includes('/commits')) return jsonResponse({ sha: 'abc123', commit: { tree: { sha: 'tree1' } } })
+      if (url.includes('repos/example/repo')) return jsonResponse({ default_branch: 'main' })
+      return new Response('unexpected url: ' + url, { status: 599 })
+    }))
+    try {
+      const body = { repo: 'example/repo', paths: ['skills/code-review/SKILL.md'] }
+      const first = new FakeResponse()
+      await routeFor(SKILL_HUB_API.repoImport).handler(fakeReq('POST', SKILL_HUB_API.repoImport, body), first as never)
+      expect(first.status).toBe(200)
+      const { jobId } = first.json() as import('./protocol.ts').RepoImportResponse
+
+      const second = new FakeResponse()
+      await routeFor(SKILL_HUB_API.repoImport).handler(fakeReq('POST', SKILL_HUB_API.repoImport, body), second as never)
+      expect(second.status).toBe(409)
+      expect((second.json() as ErrorResponse).error).toContain('another import is already running')
+
+      const cancel = new FakeResponse()
+      await routeFor(SKILL_HUB_API.repoImportCancel).handler(fakeReq('POST', SKILL_HUB_API.repoImportCancel, { jobId }), cancel as never)
+      expect(cancel.status).toBe(200)
+      await vi.waitFor(async () => {
+        const progress = new FakeResponse()
+        await routeFor(SKILL_HUB_API.repoImportProgress).handler(fakeReq('GET', `${SKILL_HUB_API.repoImportProgress}?jobId=${jobId}`), progress as never)
+        expect((progress.json() as import('./protocol.ts').RepoImportProgressResponse).status).toBe('cancelled')
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   // ------------------------------------ 导入去重 vs 已禁用占位（issue #16）
   /** 造一个「已禁用同名占位」：目录还在，SKILL.md 被改名成 SKILL.md.disabled。 */
   async function seedDisabledPlaceholder(name: string) {
@@ -2227,6 +2351,37 @@ describe('skill-hub routes', () => {
     const again = new FakeResponse()
     await routeFor(SKILL_HUB_API.sourceRestore).handler(fakeReq('POST', SKILL_HUB_API.sourceRestore, { name: 'gone-skill' }), again as never)
     expect(again.status).toBe(404)
+  })
+
+  it('refuses to restore a trashed skill when another form already occupies the name', async () => {
+    const trash = join(home, 'skills', '.trash')
+    const trashed = join(trash, 'dup-restore-1')
+    await mkdir(trashed, { recursive: true })
+    await writeFile(join(trashed, 'SKILL.md'), '---\nname: dup-restore\ndescription: old\n---', 'utf8')
+    await store.addTrash({ name: 'dup-restore', path: trashed, movedAt: 1, sourcePath: join(home, 'skills', 'dup-restore') })
+    // 同名扁平形态占着名字，但精确目标路径不存在：旧实现会放行并制造重名。
+    await writeFile(join(home, 'skills', 'dup-restore.md'), '---\nname: dup-restore\ndescription: flat\n---', 'utf8')
+
+    const res = new FakeResponse()
+    await routeFor(SKILL_HUB_API.sourceRestore).handler(fakeReq('POST', SKILL_HUB_API.sourceRestore, { name: 'dup-restore' }), res as never)
+    expect(res.status).toBe(409)
+    expect((await store.listTrash()).map((entry) => entry.name)).toEqual(['dup-restore'])
+    await expect(access(trashed)).resolves.toBeUndefined()
+  })
+
+  it('keeps tag membership when clearing trash of a name still owned by an active skill', async () => {
+    const tag = await store.saveTag({ name: 'role-keep' })
+    await store.setTagMembers(tag.id, ['dup-live'])
+    const trashed = join(home, 'skills', '.trash', 'dup-live-1')
+    await mkdir(trashed, { recursive: true })
+    await writeFile(join(trashed, 'SKILL.md'), '---\nname: dup-live\ndescription: old\n---', 'utf8')
+    await store.addTrash({ name: 'dup-live', path: trashed, movedAt: 1, sourcePath: join(home, 'skills', 'dup-live') })
+    skills.snapshot = async () => ({ skills: [summary({ name: 'dup-live' })], complete: true })
+
+    const res = new FakeResponse()
+    await routeFor(SKILL_HUB_API.sourceTrashClear).handler(fakeReq('POST', SKILL_HUB_API.sourceTrashClear), res as never)
+    expect(res.status).toBe(200)
+    expect((await store.getTag(tag.id))?.skillNames).toEqual(['dup-live'])
   })
 
   it('clears the trash permanently and keeps failed entries', async () => {

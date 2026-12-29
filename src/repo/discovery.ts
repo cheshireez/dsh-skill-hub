@@ -90,34 +90,83 @@ export function repoSlug(ref: RepoRef): string {
 }
 
 /**
+ * GitHub repository inputs are used to build API URLs, so parse them strictly:
+ * no extra path segments, credentials, ports, query strings, or invalid refs.
+ */
+function validOwner(value: string): boolean {
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(value) && !value.endsWith('-')
+}
+
+function validRepoName(value: string): boolean {
+  return /^[A-Za-z0-9._-]+$/.test(value) && value !== '.' && value !== '..' && !value.includes('..')
+}
+
+/** Git reject rules for refs (control chars, whitespace, `..`, `@{`, `.lock`...). */
+function validRef(value: string): boolean {
+  if (value === '' || value === '@') return false
+  if (/[\s\x00-\x1f\x7f~^:?*\[\\]/.test(value)) return false
+  if (value.startsWith('/') || value.endsWith('/') || value.includes('//')) return false
+  if (value.includes('..') || value.includes('@{')) return false
+  if (value.startsWith('-') || value.endsWith('.lock')) return false
+  return true
+}
+
+function parseGithubUrl(value: string): RepoRef | null {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+  if (url.hostname !== 'github.com' || url.port !== '' || url.username !== '' || url.password !== '') return null
+  if (url.search !== '' || url.hash !== '') return null
+  let segments: string[]
+  try {
+    segments = url.pathname.split('/').filter((segment) => segment !== '').map(decodeURIComponent)
+  } catch {
+    return null
+  }
+  if (segments.length < 2) return null
+  const owner = segments[0]
+  let repo = segments[1]
+  if (owner === undefined || repo === undefined) return null
+  if (repo.endsWith('.git')) repo = repo.slice(0, -4)
+  let ref: string | undefined
+  if (segments.length === 3) return null
+  if (segments.length >= 4) {
+    if (segments[2] !== 'tree') return null
+    ref = segments.slice(3).join('/')
+  }
+  if (!validOwner(owner) || !validRepoName(repo)) return null
+  if (ref !== undefined && !validRef(ref)) return null
+  return { owner, repo, ...(ref !== undefined ? { ref } : {}) }
+}
+
+/**
  * Normalize a GitHub URL or `owner/repo`/`owner/repo@ref` input.
  * Only github.com URLs are accepted in v1.
  */
 export function normalizeRepoInput(input: string): RepoRef | null {
   let value = input.trim()
   if (value === '') return null
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return parseGithubUrl(value)
 
   let ref: string | undefined
-  const urlMatch = /^https?:\/\/github\.com\/([^/]+)\/([^/#?@]+)(?:\/tree\/([^/?#]+))?/.exec(value)
-  if (urlMatch !== null) {
-    value = `${urlMatch[1]}/${urlMatch[2]}`
-    ref = urlMatch[3]
-  } else {
-    if (/^https?:\/\//.test(value)) return null
-    const at = value.indexOf('@')
-    if (at !== -1) {
-      ref = value.slice(at + 1).trim()
-      value = value.slice(0, at).trim()
-    }
+  const at = value.indexOf('@')
+  if (at !== -1) {
+    ref = value.slice(at + 1).trim()
+    value = value.slice(0, at).trim()
+    if (ref === '' || !validRef(ref)) return null
   }
-
-  value = value.replace(/\.git$/, '').replace(/\/+$/, '')
-  const parts = value.split('/').filter(Boolean)
-  if (parts.length < 2) return null
-  const owner = parts[0]
-  const repo = parts[1]
-  if (owner === '' || repo === '' || owner.includes('..') || repo.includes('..')) return null
-  return { owner, repo, ...(ref !== undefined && ref !== '' ? { ref } : {}) }
+  if (value.endsWith('/')) value = value.replace(/\/+$/, '')
+  if (value.endsWith('.git')) value = value.slice(0, -4)
+  const match = /^([^/\s]+)\/([^/\s]+)$/.exec(value)
+  if (match === null) return null
+  const owner = match[1]
+  const repo = match[2]
+  if (owner === undefined || repo === undefined || !validOwner(owner) || !validRepoName(repo)) return null
+  return { owner, repo, ...(ref !== undefined ? { ref } : {}) }
 }
 
 /** Collect every file inside a skill directory, including SKILL.md itself. */

@@ -48,21 +48,40 @@ export function PluginSettingsCard(props: PluginSettingsCardProps): ReactElement
   const title = props.t(props.titleKey)
   const blocked = !state.dirty || state.invalid || state.saving
 
+  const toggle = (): void => { setOpen(!open) }
   const header = (
-    <button
-      type='button'
+    // A native <button> would make the update link/apply button inside
+    // `versionExtra` invalid nested interactive content. Keep the row
+    // keyboard-operable as a role=button and stop propagation around the
+    // nested update controls.
+    <div
       className={css.header}
+      role='button'
+      tabIndex={0}
       aria-expanded={open}
       aria-label={props.t(open ? 'settings.collapse' : 'settings.expand') + ': ' + title}
-      onClick={() => { setOpen(!open) }}
+      onClick={toggle}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          toggle()
+        }
+      }}
     >
       <span className={css.headText}>
-        <span className={css.name}>{title}{props.version !== undefined ? <span className={css.versionTag}>v{props.version}</span> : null}{props.versionExtra}</span>
+        <span className={css.name}>
+          {title}
+          {props.version !== undefined ? <span className={css.versionTag}>v{props.version}</span> : null}
+          {props.versionExtra !== undefined
+            ? <span onClick={(event) => { event.stopPropagation() }}>{props.versionExtra}</span>
+            : null}
+        </span>
         <span className={css.description}>{props.t(props.descriptionKey)}</span>
       </span>
       {state.dirty ? <span className={css.pending}>{props.t('settings.unsaved')}</span> : null}
       <IconChevronDownOutline14 className={open ? css.chevronOpen : css.chevron} />
-    </button>
+    </div>
   )
 
   if (!state.exposed) {

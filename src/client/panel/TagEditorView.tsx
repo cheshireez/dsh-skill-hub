@@ -7,6 +7,7 @@
 import type { JSX } from 'react'
 import type { CatalogResponse, SkillTag } from '../../protocol.ts'
 import { tt } from '../helpers.ts'
+import { skillIdentityKey } from '../skill-identity.ts'
 import css from './panel.module.css'
 
 export interface TagEditorViewProps {
@@ -55,7 +56,7 @@ export function TagEditorView(props: TagEditorViewProps): JSX.Element {
       <input className={css.search} value={editSearch} onChange={(event) => { onEditSearch(event.target.value) }} placeholder={tt('panel.search')} />
       <div className={css.section}>
         {editSkills.map((skill) => (
-          <label key={skill.name} className={css.row}>
+          <label key={'skill:' + skillIdentityKey(skill)} className={css.row}>
             <input
               type='checkbox'
               checked={membersDraft.has(skill.name)}
@@ -68,7 +69,7 @@ export function TagEditorView(props: TagEditorViewProps): JSX.Element {
           </label>
         ))}
         {editDisabled.map((record) => (
-          <label key={record.name} className={css.row}>
+          <label key={'disabled:' + record.path} className={css.row}>
             <input
               type='checkbox'
               checked={membersDraft.has(record.name)}

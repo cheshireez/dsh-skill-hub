@@ -174,17 +174,19 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         const name = queryParam(url, 'name')
         if (name === undefined || name === '') { writeError(res, 400, 'name query parameter is required'); return }
         const cwd = queryParam(url, 'cwd')
-        // 显式 cwd 只看该工作区；否则按已知工作区逐个查找（与目录默认视图
-        // 一致），最后回退用户级根，保证默认视图里可见的项目技能能打开详情。
+        // 显式 cwd 只看该工作区；否则先查全局（用户级/全局来源）再逐工作区回退，
+        // 避免同名项目技能把用户级行遮住。项目级行由客户端显式带 cwd 打开。
         let skill: SkillDefinition | undefined
         if (cwd !== undefined && cwd !== '') {
           skill = await deps.skills.get(name, { cwd })
         } else {
-          for (const ws of await workspaceEntries(homeOf(deps))) {
-            skill = await deps.skills.get(name, { cwd: ws.path })
-            if (skill !== undefined) break
+          skill = await deps.skills.get(name)
+          if (skill === undefined) {
+            for (const ws of await workspaceEntries(homeOf(deps))) {
+              skill = await deps.skills.get(name, { cwd: ws.path })
+              if (skill !== undefined) break
+            }
           }
-          if (skill === undefined) skill = await deps.skills.get(name)
         }
         if (skill === undefined) {
           // A paused skill stays in registry discovery; this fallback only serves
@@ -321,24 +323,36 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         const name = readString(body, 'name')
         if (name === '') { writeError(res, 400, 'name is required'); return }
         const cwd = readString(body, 'cwd')
+        const catalogCwd = readString(body, 'catalogCwd')
         const lookup = cwd !== '' ? { cwd } : undefined
+        const viewCwd = catalogCwd !== '' ? catalogCwd : undefined
         const enabled = body.enabled === true
-        // 幂等：已是目标状态就直接回当前目录。连点/重试的第二个请求原本会撞
-        // 409「already enabled」或 404「not hub-disabled」，前端把 4xx 转成红色
-        // 错误条 —— 磁盘状态其实早就对了。与 toggle-batch 的 no-op 语义对齐。
-        // catalog 里查不到该名字时不短路，交给原逻辑报真实错误，不掩盖「技能不存在」。
-        const current = await buildCatalog(deps, lookup?.cwd)
-        const active = current.skills.find((entry) => entry.name === name)
-        const isOff = active !== undefined ? active.modelOverride === true : current.disabled.some((entry) => entry.name === name)
-        const already = enabled ? (active !== undefined && !isOff) : isOff
+        // 幂等：已是目标状态就直接回当前视图的目录。用权威 registry + sidecar
+        // 状态判定，不按 name 在合并目录里找第一行 —— 跨工作区/来源同名时那会
+        // 命中另一个作用域的行。连点/重试与 toggle-batch 的 no-op 语义对齐。
+        const currentSkill = await deps.skills.get(name, lookup)
+        const overridePath = currentSkill?.path !== undefined ? resolve(currentSkill.path) : undefined
+        const overrides = await deps.store.listInvocationOverrides()
+        const overridden = overridePath !== undefined && overrides.includes(overridePath)
+        const disabledRecord = await deps.store.getDisabled(name)
+        const resolvedWritable = await resolveWritableSkill(deps, name, cwd)
+        const isOff = currentSkill === undefined
+          ? disabledRecord !== undefined
+          // Project/external skills pause via path-scoped override only; a
+          // same-name user disabled record must not hijack the project row.
+          : resolvedWritable.ok
+            ? overridden || disabledRecord !== undefined
+            : overridden
+        const exists = currentSkill !== undefined || disabledRecord !== undefined
+        const already = enabled ? (exists && !isOff) : isOff
         if (already) {
-          writeJson(res, 200, { ok: true, catalog: current } satisfies ToggleResponse)
+          writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, viewCwd) } satisfies ToggleResponse)
           return
         }
         const outcome = await applyToggle(deps, name, enabled, cwd)
         if (!outcome.ok) { writeError(res, outcome.status ?? 400, outcome.error ?? 'toggle failed'); return }
         deps.invalidate?.()
-        writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, lookup?.cwd) } satisfies ToggleResponse)
+        writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, viewCwd) } satisfies ToggleResponse)
       },
     },
     // -------------------------------------------------------- toggle-batch
@@ -355,7 +369,8 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         if (names.length === 0) { writeError(res, 400, 'names must be a non-empty array'); return }
         const enabled = body.enabled === true
         const cwd = readString(body, 'cwd')
-        const lookup = cwd !== '' ? { cwd } : undefined
+        const catalogCwd = readString(body, 'catalogCwd')
+        const viewCwd = catalogCwd !== '' ? catalogCwd : undefined
         const failures: Array<{ name: string; error: string }> = []
         for (const name of names) {
           try {
@@ -368,7 +383,7 @@ export function catalogRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
           }
         }
         deps.invalidate?.()
-        writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, lookup?.cwd), failures } satisfies ToggleBatchResponse)
+        writeJson(res, 200, { ok: true, catalog: await buildCatalog(deps, viewCwd), failures } satisfies ToggleBatchResponse)
       },
     },
     // ---------------------------------------------------------------- note

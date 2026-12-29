@@ -61,7 +61,7 @@ export function SkillDetailView(props: SkillDetailViewProps): JSX.Element {
     setNoteDraft(detail.note ?? '')
     setNoteSaved(false)
     setNoteError(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换技能时重置，保存回写 note 时不能清掉已保存提示
+    // 只在切换技能时重置，保存回写 note 时不能清掉已保存提示。
   }, [detail.name])
   const saveNote = (): void => {
     if (noteSaving || noteDraft.trim() === (detail.note ?? '')) return

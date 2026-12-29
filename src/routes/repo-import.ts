@@ -140,6 +140,15 @@ export function repoImportRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         const totalBytes = selected.reduce((sum, entry) => sum + entry.totalBytes, 0)
         if (totalBytes > 200 * 1024 * 1024) { writeError(res, 400, 'selected skills exceed the 200MB import limit'); return }
 
+        gcImportJobs()
+        // One background import at a time: concurrent jobs share the same target
+        // root and could both pass occupancy checks for the same skill name.
+        const running = [...importJobs.values()].find((entry) => entry.status === 'running')
+        if (running !== undefined) {
+          writeError(res, 409, 'another import is already running: ' + running.jobId)
+          return
+        }
+
         // Full UUID: a 32-bit suffix was enumerable through the GET progress route.
         const jobId = 'imp_' + randomUUID()
         const controller = new AbortController()
@@ -159,7 +168,6 @@ export function repoImportRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
           controller,
           createdAt: now,
         }
-        gcImportJobs()
         importJobs.set(jobId, job)
 
         // 启动时顺手清理一次残留临时目录（best-effort，不阻塞响应）

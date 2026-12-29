@@ -129,6 +129,7 @@ export class CardForm {
   private readonly specs = new Map<string, FieldSpec>()
   private readonly staged = new Map<string, StagedEdit>()
   private readonly listeners = new Set<() => void>()
+  private readonly unsubscribe: () => void
   private saving = false
   private failed = false
 
@@ -136,7 +137,13 @@ export class CardForm {
   constructor(scope: FormScope, specs: FieldSpec[]) {
     this.scope = scope
     for (const spec of specs) this.specs.set(spec.field, spec)
-    scope.subscribe(() => { this.publish() })
+    this.unsubscribe = scope.subscribe(() => { this.publish() })
+  }
+
+  /** Stop listening to the host scope and drop bound stores' listeners. */
+  dispose(): void {
+    this.unsubscribe()
+    this.listeners.clear()
   }
 
   /** Publish a projection of this form, rebuilt whenever the scope or a draft changes. */
@@ -198,11 +205,16 @@ export class CardForm {
     this.failed = false
     this.publish()
     let landed = true
-    for (const write of writes) landed = (await write()) && landed
-    if (landed) this.staged.clear()
-    this.saving = false
-    this.failed = !landed
-    this.publish()
+    try {
+      for (const write of writes) landed = (await write()) && landed
+      if (landed) this.staged.clear()
+    } catch {
+      landed = false
+    } finally {
+      this.saving = false
+      this.failed = !landed
+      this.publish()
+    }
   }
 
   /** Every staged edit a save would write, in staging order. */

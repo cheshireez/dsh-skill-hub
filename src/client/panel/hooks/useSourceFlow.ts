@@ -4,7 +4,7 @@
  * 传入的 reload 回调，不直接碰其他域的 state。
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type {
   SourceCheckResult,
   SourcesResponse,
@@ -30,27 +30,37 @@ export function useSourceFlow(
   const [deleteSkillDialog, setDeleteSkillDialog] = useState<string | null>(null)
   const [deleteGroupDialog, setDeleteGroupDialog] = useState<{ name: string; skillNames: string[] } | null>(null)
   const [confirmClearTrash, setConfirmClearTrash] = useState(false)
+  const loadSeqRef = useRef(0)
+  const checkSeqRef = useRef(0)
 
   /** 加载来源记录 + 回收站。 */
   const loadSources = useCallback(async (): Promise<void> => {
+    const seq = ++loadSeqRef.current
     try {
-      setSourcesState(await api.sources())
+      const next = await api.sources()
+      if (seq !== loadSeqRef.current) return
+      setSourcesState(next)
     } catch (error) {
+      if (seq !== loadSeqRef.current) return
       shared.fail(errorMessage(error))
     }
   }, [api, shared])
 
   /** 检查全部来源的上游更新（服务端 5 分钟节流）。 */
   const checkSources = useCallback(async (repo?: string): Promise<void> => {
+    const seq = ++checkSeqRef.current
     setCheckingSource(repo ?? 'all')
     await runFlow(shared, async () => {
       const result = await api.checkSources(repo)
+      if (seq !== checkSeqRef.current) return
       setSourceCheck((previous) => {
         const next: Record<string, SourceCheckResult> = { ...previous }
         for (const item of result.results) next[item.repo] = item
         return next
       })
-    }, () => setCheckingSource(null))
+    }, () => {
+      if (seq === checkSeqRef.current) setCheckingSource(null)
+    })
   }, [api, shared])
 
   /** 请求同步某个来源的所选技能（弹确认，因为会覆盖本地修改）。 */
@@ -145,17 +155,23 @@ export function useSourceFlow(
     shared.clearFail()
     const failures: string[] = []
     let done = 0
-    for (const name of dialog.skillNames) {
-      try {
-        await api.deleteSkill(name)
-        done += 1
-      } catch (error) {
-        // 只读/不存在的跳过并记录
-        failures.push(name + ': ' + errorMessage(error))
+    try {
+      for (const name of dialog.skillNames) {
+        try {
+          await api.deleteSkill(name)
+          done += 1
+        } catch (error) {
+          // 只读/不存在的跳过并记录
+          failures.push(name + ': ' + errorMessage(error))
+        }
       }
+      await Promise.all([reloadCatalog(), reloadGroups(), loadSources()])
+    } catch (error) {
+      shared.fail(errorMessage(error))
+      return
+    } finally {
+      shared.setTagBusy(false)
     }
-    await Promise.all([reloadCatalog(), reloadGroups(), loadSources()])
-    shared.setTagBusy(false)
     if (failures.length > 0) {
       shared.fail(`删除整组 "${dialog.name}"：成功 ${done} 个，失败 ${failures.length} 个：` + failures.join('; '))
     } else if (done > 0) {

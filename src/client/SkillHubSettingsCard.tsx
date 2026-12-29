@@ -81,6 +81,11 @@ export class SkillHubSettingsCardController {
     this.store = this.form.bind(() => this.projection())
   }
 
+  /** Release the settings-scope subscription when the plugin unmounts. */
+  dispose(): void {
+    this.form.dispose()
+  }
+
   private projection(): SkillHubSettingsState {
     return {
       ...this.form.shell(),

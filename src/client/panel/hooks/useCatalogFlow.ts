@@ -15,6 +15,7 @@ import type {
 import type { SkillHubApi } from '../../api.ts'
 import { errorMessage, tt } from '../../helpers.ts'
 import { filterSkillsByQuery, filterSkillsByStatus, sortSkills, type InvocationFilter, type SkillStatusFilter, type SortKey } from '../../grouping.ts'
+import { matchesSkillIdentity, skillIdentityKey, type SkillIdentity } from '../../skill-identity.ts'
 import { runFlow, type FlowNotices, type UsesMap } from './shared.ts'
 
 export type { SkillStatusFilter }
@@ -36,11 +37,13 @@ export function useCatalogFlow(
    * 多提交一次，就会让整棵视图树重渲染，而这个 hook 存在的意义正是不重渲染。
    */
   const loadingRef = useRef(true)
-  const [detail, setDetail] = useState<SkillDetail | null>(null)
+  const [detail, setDetailState] = useState<SkillDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const detailSeq = useRef(0)
   const [busyNames, setBusyNames] = useState<ReadonlySet<string>>(new Set())
   /** 同步门闩：busyNames 是异步 state，挡不住同一帧内的连点。 */
   const pendingToggles = useRef<Set<string>>(new Set())
+  const batchBusyRef = useRef(false)
   /** Monotonic request id: a slow older poll must never overwrite a newer one. */
   const requestSeq = useRef(0)
   const mounted = useRef(true)
@@ -124,70 +127,97 @@ export function useCatalogFlow(
     }
   }, [api, workspace, shared, collapsePersonal])
 
+  /** Close the detail modal and invalidate any in-flight detail request. */
+  const setDetail = useCallback((value: SkillDetail | null): void => {
+    detailSeq.current += 1
+    setDetailState(value)
+    if (value === null) setDetailLoading(false)
+  }, [])
+
   const openDetail = useCallback(async (name: string, skillWorkspace?: string): Promise<void> => {
     const target = skillWorkspace !== undefined && skillWorkspace !== '' ? skillWorkspace : workspace
+    const seq = ++detailSeq.current
     setDetailLoading(true)
-    await runFlow(shared, async () => {
-      setDetail(await api.skill(name, target !== '' ? { cwd: target } : undefined))
-    }, () => setDetailLoading(false))
+    shared.clearFail()
+    try {
+      const next = await api.skill(name, target !== '' ? { cwd: target } : undefined)
+      if (!mounted.current || seq !== detailSeq.current) return
+      setDetailState(next)
+    } catch (error) {
+      if (!mounted.current || seq !== detailSeq.current) return
+      shared.fail(errorMessage(error))
+    } finally {
+      if (mounted.current && seq === detailSeq.current) setDetailLoading(false)
+    }
   }, [api, workspace, shared])
 
   const toggle = useCallback(async (skill: CatalogSkill, enabled: boolean): Promise<void> => {
-    const key = skill.name + '\0' + (skill.workspace ?? '')
+    const key = skillIdentityKey(skill)
     // 同步门闩先挡连点：busyNames 要等下一次 render 才生效，同一帧内两次点击都会放行。
     if (pendingToggles.current.has(key)) return
     pendingToggles.current.add(key)
-    setBusyNames((previous) => new Set(previous).add(skill.name))
+    setBusyNames((previous) => new Set(previous).add(key))
     // 乐观更新：先把界面那一行切到目标状态，成功用服务端整份 catalog 覆盖。
     // 回滚只能在 catch 里做 —— 之前放在 runFlow 的 settle（finally）里，成功后
     // 又把刚拿到的服务端真值盖回点击前的快照，开关看起来「点了没反应」；
     // 用户再点一次就撞上状态冲突 4xx，弹出红色错误条。这就是连点爆红的根因。
     const snapshot = catalogRef.current
-    setCatalog((previous) => flipSkillEnabled(previous, skill.name, enabled))
+    setCatalog((previous) => flipSkillEnabled(previous, skill, enabled))
     shared.clearFail()
     try {
-      const next = await api.toggle(skill.name, enabled, skill.workspace !== undefined && skill.workspace !== '' ? { cwd: skill.workspace } : undefined)
+      const next = await api.toggle(skill.name, enabled, {
+        ...(skill.workspace !== undefined && skill.workspace !== '' ? { cwd: skill.workspace } : {}),
+        ...(workspace !== '' ? { catalogCwd: workspace } : {}),
+      })
       commitCatalog(next)
     } catch (error) {
       // 只把目标行恢复成快照，其余行保留期间被别的操作改过的值。
-      setCatalog((current) => (current === null || snapshot === null ? current : rollbackSkillToSnapshot(current, snapshot, skill.name)))
+      setCatalog((current) => (current === null || snapshot === null ? current : rollbackSkillToSnapshot(current, snapshot, skill)))
       shared.fail(errorMessage(error))
     } finally {
       pendingToggles.current.delete(key)
       setBusyNames((previous) => {
         const next = new Set(previous)
-        next.delete(skill.name)
+        next.delete(key)
         return next
       })
     }
-  }, [api, shared, commitCatalog])
+  }, [api, workspace, shared, commitCatalog])
 
   const enableDisabled = useCallback(async (record: DisabledSkill): Promise<void> => {
-    setBusyNames((previous) => new Set(previous).add(record.name))
+    const key = skillIdentityKey({ name: record.name })
+    if (pendingToggles.current.has(key)) return
+    pendingToggles.current.add(key)
+    setBusyNames((previous) => new Set(previous).add(key))
     await runFlow(shared, async () => {
-      const next = await api.toggle(record.name, true)
+      const next = await api.toggle(record.name, true, workspace !== '' ? { catalogCwd: workspace } : undefined)
       commitCatalog(next)
     }, () => {
+      pendingToggles.current.delete(key)
       setBusyNames((previous) => {
         const next = new Set(previous)
-        next.delete(record.name)
+        next.delete(key)
         return next
       })
     })
-  }, [api, shared, commitCatalog])
+  }, [api, workspace, shared, commitCatalog])
 
   /** Toggle an explicit name set in one write (enables disabled members too). */
   const batchToggleNames = useCallback(async (names: string[], enabled: boolean): Promise<void> => {
-    if (names.length === 0) return
+    if (names.length === 0 || batchBusyRef.current) return
+    batchBusyRef.current = true
     shared.setBatchBusy(true)
     await runFlow(shared, async () => {
-      const next = await api.toggleBatch(names, enabled)
+      const next = await api.toggleBatch(names, enabled, workspace !== '' ? { catalogCwd: workspace } : undefined)
       commitCatalog(next.catalog)
       if (next.failures.length > 0) {
         shared.fail('toggle-batch: ' + next.failures.map((failure) => failure.name + ': ' + failure.error).join('; '))
       }
-    }, () => shared.setBatchBusy(false))
-  }, [api, shared, commitCatalog])
+    }, () => {
+      batchBusyRef.current = false
+      shared.setBatchBusy(false)
+    })
+  }, [api, workspace, shared, commitCatalog])
 
   /**
    * Save a skill's personal note; updates the open detail modal and catalog row in place.
@@ -204,7 +234,7 @@ export function useCatalogFlow(
         else next.note = result.note
         return next
       }
-      setDetail((current) => (current !== null && current.name === name ? apply(current) : current))
+      setDetailState((current) => (current !== null && current.name === name ? apply(current) : current))
       setCatalog((current) => (current === null ? current : applyCatalogNote(current, name, result.note)))
       return undefined
     } catch (error) {
@@ -334,11 +364,11 @@ function applyCatalogNote(catalog: CatalogResponse, name: string, note: string):
  * 语义与后端一致：`enabled === false` 表示关掉模型调用（modelOverride = true），
  * `enabled === true` 表示打开（清掉 modelOverride）。找不到该技能时原样返回。
  */
-export function flipSkillEnabled(catalog: CatalogResponse | null, name: string, enabled: boolean): CatalogResponse | null {
+export function flipSkillEnabled(catalog: CatalogResponse | null, target: string | SkillIdentity, enabled: boolean): CatalogResponse | null {
   if (catalog === null) return null
   let changed = false
   const skills = catalog.skills.map((skill) => {
-    if (skill.name !== name) return skill
+    if (!matchesSkillIdentity(skill, target)) return skill
     changed = true
     if (enabled) {
       if (skill.modelOverride === undefined) return skill
@@ -356,11 +386,11 @@ export function flipSkillEnabled(catalog: CatalogResponse | null, name: string, 
  * （因为请求期间其它技能可能已被其它操作更新，不能整体盖回去）。
  * 只在 toggle 的 catch 里调用；成功路径用服务端返回的整份 catalog 覆盖。
  */
-export function rollbackSkillToSnapshot(current: CatalogResponse, snapshot: CatalogResponse, name: string): CatalogResponse {
-  const before = snapshot.skills.find((skill) => skill.name === name)
+export function rollbackSkillToSnapshot(current: CatalogResponse, snapshot: CatalogResponse, target: string | SkillIdentity): CatalogResponse {
+  const before = snapshot.skills.find((skill) => matchesSkillIdentity(skill, target))
   if (before === undefined) return current
   return {
     ...current,
-    skills: current.skills.map((skill) => (skill.name === name ? before : skill)),
+    skills: current.skills.map((skill) => (matchesSkillIdentity(skill, target) ? before : skill)),
   }
 }

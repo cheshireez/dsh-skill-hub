@@ -7,8 +7,10 @@
  */
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SkillRowImpl, shouldOpenMenuUpward } from './SkillRow.tsx'
+import { SkillRows } from './SkillRows.tsx'
+import { skillIdentityKey } from '../skill-identity.ts'
 import type { CatalogSkill } from '../../protocol.ts'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -125,6 +127,43 @@ describe('SkillRow personal note badge', () => {
     expect(badge).not.toBeNull()
     expect(badge?.textContent).not.toBe('')
     act(() => { root.unmount() })
+  })
+})
+
+describe('same-named rows from different workspaces', () => {
+  it('keeps distinct React keys and only marks the busy row disabled', () => {
+    const rowA: CatalogSkill = { ...SKILL, workspace: '/ws/a', source: 'project-dsh', toggleable: true, writable: false }
+    const rowB: CatalogSkill = { ...SKILL, workspace: '/ws/b', source: 'project-dsh', toggleable: true, writable: false }
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    act(() => {
+      root.render(createElement(SkillRows, {
+        skills: [rowA, rowB],
+        rowProps: {
+          uses: new Map(),
+          hubConfig: null,
+          busyNames: new Set([skillIdentityKey(rowA)]),
+          editMode: false,
+          tagBusy: false,
+          duplicateNames: new Set<string>(),
+          toggle: async () => {},
+          openDetail: async () => {},
+          requestDeleteSkill: () => {},
+        },
+      }))
+    })
+    try {
+      expect(consoleError.mock.calls.some((args) => String(args[0]).includes('same key'))).toBe(false)
+      const switches = container.querySelectorAll<HTMLButtonElement>('button[role="switch"]')
+      expect(switches).toHaveLength(2)
+      expect(switches[0]?.disabled).toBe(true)
+      expect(switches[1]?.disabled).toBe(false)
+    } finally {
+      consoleError.mockRestore()
+      act(() => { root.unmount() })
+    }
   })
 })
 

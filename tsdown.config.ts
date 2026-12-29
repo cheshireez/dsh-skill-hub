@@ -67,13 +67,15 @@ function libConfig(): UserConfig {
     // The cordis framework and the host SDK resolve at runtime from the dsh
     // profile tree, never from this package; their built declarations carry
     // .ts-suffixed relative imports rolldown cannot follow.
-    external: [
-      '@deepseek-ai/cordis',
-      '@deepseek-ai/dsh-skill',
-      '@deepseek-ai/dsh-host-webserver',
-      '@deepseek-ai/dsh-settings',
-      '@deepseek-ai/dsh-system-prompt',
-    ],
+    deps: {
+      neverBundle: [
+        '@deepseek-ai/cordis',
+        '@deepseek-ai/dsh-skill',
+        '@deepseek-ai/dsh-host-webserver',
+        '@deepseek-ai/dsh-settings',
+        '@deepseek-ai/dsh-system-prompt',
+      ],
+    },
   }
 }
 
@@ -85,15 +87,20 @@ function clientConfig(): UserConfig {
     outDir: 'lib',
     format: 'cjs',
     platform: 'browser',
+    // tsdown 0.23 warns that CJS always targets Node; this client artifact is
+    // a browser CJS closure-factory, so pin the input conditions explicitly.
+    inputOptions: { platform: 'browser' },
     dts: false,
     sourcemap: true,
     clean: false,
-    external: [...CLIENT_EXTERNALS],
-    // Browser bundles inline node-idiom deps; a require() the module table
-    // cannot answer is a guaranteed runtime throw, so the rule is the table
-    // list itself: no opinion for table entries (external above wins),
-    // bundle everything else.
-    noExternal: (id: string) => (CLIENT_EXTERNALS.includes(id) ? undefined : true),
+    deps: {
+      // The shell's shared module table is the only allowed external surface;
+      // every other import (zustand/immer engine of dsh-client-store) is inlined
+      // because a require() the table cannot answer would throw at runtime.
+      neverBundle: [...CLIENT_EXTERNALS],
+      alwaysBundle: (id: string) => (CLIENT_EXTERNALS.includes(id) ? undefined : true),
+      onlyBundle: ['@deepseek-ai/dsh-client-store', 'zustand', 'immer'],
+    },
     define: {
       'process.env.NODE_ENV': JSON.stringify(process.env.NODE_ENV ?? 'production'),
       'import.meta.env.MODE': JSON.stringify(process.env.NODE_ENV ?? 'production'),

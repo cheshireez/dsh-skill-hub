@@ -269,11 +269,16 @@ export interface ToggleRequest {
   enabled: boolean
   /** Workspace path for project-level skills (passed through as the registry cwd). */
   cwd?: string
+  /**
+   * Workspace filter of the panel view that issued the request. The response
+   * catalog is built scoped to it; absent/empty means the merged default view.
+   */
+  catalogCwd?: string
 }
 
 export interface ToggleResponse {
   ok: true
-  /** Fresh catalog after the mutation (the filesystem provider may lag a beat). */
+  /** Fresh catalog after the mutation (same view scope as `catalogCwd`). */
   catalog: CatalogResponse
 }
 
@@ -283,6 +288,8 @@ export interface ToggleBatchRequest {
   enabled: boolean
   /** Workspace path when the names belong to one project workspace. */
   cwd?: string
+  /** Workspace filter of the requesting panel view (see ToggleRequest.catalogCwd). */
+  catalogCwd?: string
 }
 
 /** POST /api/skill-hub/toggle-batch */

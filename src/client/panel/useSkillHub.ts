@@ -150,7 +150,7 @@ export function useSkillHub(api: SkillHubApi) {
     void meta.checkUpdate()
     void sourceFlow.checkSources()
     void marketFlow.checkMarket()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Intentionally mount-only: the auto-check runs once per browser session.
   }, [])
 
   return {

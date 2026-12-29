@@ -147,12 +147,21 @@ export async function trashSkill(sourcePath: string): Promise<{ path: string; so
 
 /** Restore a trashed skill (directory or flat file) to its original location. */
 export async function restoreSkill(entry: TrashEntry, home = dshHome()): Promise<string> {
-  if (basename(dirname(entry.path)) !== '.trash') {
-    throw new TypeError('not a trashed skill path: ' + entry.path)
+  const trashRoot = rootOfPath(entry.path, home)
+  if (basename(dirname(entry.path)) !== '.trash' || trashRoot === undefined) {
+    throw new TypeError('not a hub trashed skill path: ' + entry.path)
   }
   const target = entry.sourcePath ?? join(dirname(dirname(entry.path)), entry.name)
-  if (entry.sourcePath !== undefined && rootOfPath(entry.sourcePath, home) === undefined) {
-    throw new TypeError('not a hub writable skill path: ' + entry.sourcePath)
+  const targetRoot = rootOfPath(target, home)
+  if (targetRoot === undefined) {
+    throw new TypeError('not a hub writable skill path: ' + target)
+  }
+  if (targetRoot !== trashRoot) {
+    throw new TypeError('restore target is outside the trashed root: ' + target)
+  }
+  const allowed = new Set([entry.name, entry.name + '.md', entry.name + '.md.disabled'])
+  if (!allowed.has(basename(target))) {
+    throw new TypeError('not a restorable skill path: ' + target)
   }
   await rename(entry.path, target)
   return target

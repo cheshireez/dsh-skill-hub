@@ -22,7 +22,10 @@ src/routes/             one file per domain + shared layers:
 src/store.ts            sidecar store barrel (re-exports paths / migrate / store)
 src/store/              sidecar state: core.ts owns the state container, cold-read single-flight,
                         atomic write and the write guard; one slice file per domain (ledger / tags /
-                        sources / market / trash / stats / order / config) wired onto the facade
+                        sources / market / trash / stats / order / config / firstSeen / notes) wired
+                        onto the facade
+src/extension.ts        read-only ctx.skillHub extension contract (versioned snapshot + subscribe,
+                        issue #28); independent router plugins consume it without forking the hub
 src/skillfs.ts          writable-root file ops + barrel (skillfs/paths.ts, frontmatter.ts, scan.ts)
 src/repo.ts             GitHub repo helpers barrel (repo/types.ts, discovery.ts, api.ts, install.ts,
                         github-client.ts = shared request layer)
@@ -42,8 +45,8 @@ src/client/locales/     dictionaries by view (common/skills/market/sources/detai
 ```bash
 npm install
 npm run typecheck   # tsc --noEmit
-npm test            # vitest (543 tests across 26 suites)
-npm run coverage    # v8 coverage report (text / html / lcov)
+npm test            # vitest (702 tests across 36 suites)
+npm run coverage    # v8 coverage report + thresholds (text / html / lcov)
 npm run build       # tsc declarations + tsdown bundles (lib/index.js + lib/client.js)
 ```
 
@@ -69,6 +72,10 @@ npm run build       # tsc declarations + tsdown bundles (lib/index.js + lib/clie
    `dependencies` holds nothing but `js-yaml`, and a fresh tree has no `@deepseek-ai` directory.
    Never move the other peers back to non-optional either — wide ranges once auto-installed the
    whole 0.1.7-rc.2 line and disabled required host plugins.
+   The `zustand` (~4.5) and `immer` (^10) devDependencies are pinned to the engine
+   `@deepseek-ai/dsh-client-store` is built against (its client bundle inlines them); do not bump
+   them to 5 / 11 independently. Dev React stays 18 to test old-host compatibility while the peer
+   range accepts `^18.2.0 || ^19.0.0`.
 7. **Announcement size** — `SKILL_HUB_GUIDANCE` lands in every session's system prompt, so it is one
    short Chinese paragraph: where the hub lives, a capability overview, the write/override limits and
    the trigger words. Do not reintroduce a translated duplicate — the bilingual pair was 5023

@@ -17,6 +17,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import type { CatalogResponse, CatalogSkill } from '../../../protocol.ts'
 import type { SkillHubApi } from '../../api.ts'
+import { skillIdentityKey } from '../../skill-identity.ts'
 import { flipSkillEnabled, rollbackSkillToSnapshot, useCatalogFlow } from './useCatalogFlow.ts'
 import type { FlowNotices } from './shared.ts'
 
@@ -119,6 +120,14 @@ describe('flipSkillEnabled', () => {
     expect(flipSkillEnabled(before, 'zzz', false)).toBe(before)
     expect(flipSkillEnabled(null, 'a', false)).toBeNull()
   })
+
+  it('同名不同工作区的技能只更新身份匹配的那一行', () => {
+    const rowA = skill('dup', { workspace: '/ws/a', source: 'project-dsh', path: '/ws/a/.dsh/skills/dup/SKILL.md' })
+    const rowB = skill('dup', { workspace: '/ws/b', source: 'project-dsh', path: '/ws/b/.dsh/skills/dup/SKILL.md' })
+    const after = flipSkillEnabled(catalog([rowA, rowB]), rowB, false)
+    expect(after?.skills[0]?.modelOverride).toBeUndefined()
+    expect(after?.skills[1]?.modelOverride).toBe(true)
+  })
 })
 
 describe('rollbackSkillToSnapshot', () => {
@@ -129,6 +138,16 @@ describe('rollbackSkillToSnapshot', () => {
     const restored = rollbackSkillToSnapshot(current, snapshot, 'a')
     expect(restored.skills.find((entry) => entry.name === 'a')?.modelOverride).toBeUndefined()
     expect(restored.skills.find((entry) => entry.name === 'b')?.modelOverride).toBe(true)
+  })
+
+  it('同名不同工作区回滚时只恢复身份匹配的那一行', () => {
+    const rowA = skill('dup', { workspace: '/ws/a', source: 'project-dsh', path: '/ws/a/.dsh/skills/dup/SKILL.md' })
+    const rowB = skill('dup', { workspace: '/ws/b', source: 'project-dsh', path: '/ws/b/.dsh/skills/dup/SKILL.md' })
+    const snapshot = catalog([rowA, rowB])
+    const current = catalog([{ ...rowA, modelOverride: true }, { ...rowB, modelOverride: true }])
+    const restored = rollbackSkillToSnapshot(current, snapshot, rowB)
+    expect(restored.skills[0]?.modelOverride).toBe(true)
+    expect(restored.skills[1]?.modelOverride).toBeUndefined()
   })
 })
 
@@ -275,9 +294,109 @@ describe('useCatalogFlow', () => {
 
     // 请求还没回来，界面必须已经切到停用态（否则 5 秒轮询期间点开关像没反应）。
     expect(harness.result.current.catalog!.skills[0].modelOverride).toBe(true)
-    expect(harness.result.current.busyNames.has('alpha')).toBe(true)
+    expect(harness.result.current.busyNames.has(skillIdentityKey(alpha))).toBe(true)
 
     await act(async () => { settle(catalog([skill('alpha', { modelOverride: true })])); await pending })
-    expect(harness.result.current.busyNames.has('alpha')).toBe(false)
+    expect(harness.result.current.busyNames.has(skillIdentityKey(alpha))).toBe(false)
+  })
+
+  it('toggles and rolls back only the targeted row among same-named workspace skills', async () => {
+    const api = mockApi()
+    const rowA = skill('dup', { workspace: '/ws/a', source: 'project-dsh', path: '/ws/a/.dsh/skills/dup/SKILL.md' })
+    const rowB = skill('dup', { workspace: '/ws/b', source: 'project-dsh', path: '/ws/b/.dsh/skills/dup/SKILL.md' })
+    ;(api.catalog as Mock).mockResolvedValue(catalog([rowA, rowB]))
+    const flowNotices = notices()
+    harness = renderFlow(api, flowNotices)
+    await act(async () => { await harness!.result.current.load() })
+
+    let rejectToggle!: (error: Error) => void
+    ;(api.toggle as Mock).mockReturnValueOnce(new Promise<CatalogResponse>((_resolve, reject) => { rejectToggle = reject }))
+    const target = harness.result.current.catalog!.skills[1]!
+    let pending: Promise<void> | undefined
+    act(() => { pending = harness!.result.current.toggle(target, false) })
+
+    // 乐观更新与 busy 锁都只作用于目标行，同名的另一工作区行不动。
+    expect(harness.result.current.catalog!.skills[0]?.modelOverride).toBeUndefined()
+    expect(harness.result.current.catalog!.skills[1]?.modelOverride).toBe(true)
+    expect(harness.result.current.busyNames.has(skillIdentityKey(target))).toBe(true)
+    expect(harness.result.current.busyNames.has(skillIdentityKey(rowA))).toBe(false)
+    expect(api.toggle).toHaveBeenCalledWith('dup', false, { cwd: '/ws/b' })
+
+    await act(async () => { rejectToggle(new Error('boom')); await pending })
+    expect(harness.result.current.catalog!.skills[0]?.modelOverride).toBeUndefined()
+    expect(harness.result.current.catalog!.skills[1]?.modelOverride).toBeUndefined()
+    expect(harness.result.current.busyNames.size).toBe(0)
+    expect(flowNotices.fail).toHaveBeenCalledWith('boom')
+  })
+
+  it('ignores a stale detail response after opening another skill', async () => {
+    const api = mockApi()
+    const detail = (name: string) => ({
+      name,
+      description: name + ' description',
+      invocation: { modelInvocable: true, userInvocable: true },
+      provider: 'filesystem',
+      content: 'body',
+    })
+    let resolveA!: (value: ReturnType<typeof detail>) => void
+    const pendingA = new Promise<ReturnType<typeof detail>>((resolve) => { resolveA = resolve })
+    ;(api.skill as Mock).mockReturnValueOnce(pendingA).mockResolvedValueOnce(detail('beta'))
+    harness = renderFlow(api)
+
+    let first: Promise<void> | undefined
+    act(() => { first = harness!.result.current.openDetail('alpha') })
+    await act(async () => { await harness!.result.current.openDetail('beta') })
+    expect(harness.result.current.detail?.name).toBe('beta')
+
+    await act(async () => { resolveA(detail('alpha')); await first })
+    expect(harness.result.current.detail?.name).toBe('beta')
+    expect(harness.result.current.detailLoading).toBe(false)
+  })
+
+  it('ignores an in-flight detail response after the modal is closed', async () => {
+    const api = mockApi()
+    let resolveA!: (value: {
+      name: string
+      description: string
+      invocation: { modelInvocable: boolean; userInvocable: boolean }
+      provider: string
+      content: string
+    }) => void
+    const pendingA = new Promise<Parameters<typeof resolveA>[0]>((resolve) => { resolveA = resolve })
+    ;(api.skill as Mock).mockReturnValueOnce(pendingA)
+    harness = renderFlow(api)
+
+    let first: Promise<void> | undefined
+    act(() => { first = harness!.result.current.openDetail('alpha') })
+    expect(harness.result.current.detailLoading).toBe(true)
+    act(() => { harness!.result.current.setDetail(null) })
+    expect(harness.result.current.detailLoading).toBe(false)
+
+    await act(async () => {
+      resolveA({ name: 'alpha', description: 'alpha description', invocation: { modelInvocable: true, userInvocable: true }, provider: 'filesystem', content: 'body' })
+      await first
+    })
+    expect(harness.result.current.detail).toBeNull()
+  })
+
+  it('sends catalogCwd so a workspace-scoped view gets its scoped catalog back', async () => {
+    const api = mockApi()
+    const projectRow = skill('dup', { workspace: '/ws/a', source: 'project-dsh', path: '/ws/a/.dsh/skills/dup/SKILL.md' })
+    const userRow = skill('dup', { source: 'user-dsh' })
+    ;(api.catalog as Mock).mockResolvedValue(catalog([userRow, projectRow]))
+    harness = renderFlow(api)
+    act(() => { harness!.result.current.setWorkspace('/ws/a') })
+    await act(async () => { await harness!.result.current.load() })
+    expect(api.catalog).toHaveBeenLastCalledWith({ cwd: '/ws/a' })
+
+    ;(api.toggle as Mock).mockResolvedValueOnce(catalog([userRow, { ...projectRow, modelOverride: true }]))
+    const projectTarget = harness.result.current.catalog!.skills.find((entry) => entry.workspace === '/ws/a')!
+    await act(async () => { await harness!.result.current.toggle(projectTarget, false) })
+    expect(api.toggle).toHaveBeenCalledWith('dup', false, { cwd: '/ws/a', catalogCwd: '/ws/a' })
+
+    ;(api.toggle as Mock).mockResolvedValueOnce(catalog([{ ...userRow, modelOverride: true }, projectRow]))
+    const userTarget = harness.result.current.catalog!.skills.find((entry) => entry.workspace === undefined)!
+    await act(async () => { await harness!.result.current.toggle(userTarget, false) })
+    expect(api.toggle).toHaveBeenLastCalledWith('dup', false, { catalogCwd: '/ws/a' })
   })
 })

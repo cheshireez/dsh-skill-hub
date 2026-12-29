@@ -88,7 +88,7 @@ describe('POST /api/skill-hub/import/zip over real HTTP', () => {
   })
 
   it('unpacks a real upload end to end', async () => {
-    const zip = makeZip([{ path: 'SKILL.md', data: '---\nname: http-zip\ndescription: demo\n---\nbody\n' }])
+    const zip = new Uint8Array(makeZip([{ path: 'SKILL.md', data: '---\nname: http-zip\ndescription: demo\n---\nbody\n' }]))
     const response = await fetch(base + SKILL_HUB_API.importZip, {
       method: 'POST',
       headers: { 'content-type': 'application/zip', [SKILL_HUB_WRITE_HEADER]: SKILL_HUB_WRITE_VALUE },
@@ -101,7 +101,7 @@ describe('POST /api/skill-hub/import/zip over real HTTP', () => {
   })
 
   it('rejects the same upload without the write marker, before reading the body', async () => {
-    const zip = makeZip([{ path: 'SKILL.md', data: '---\nname: http-zip\ndescription: demo\n---\nbody\n' }])
+    const zip = new Uint8Array(makeZip([{ path: 'SKILL.md', data: '---\nname: http-zip\ndescription: demo\n---\nbody\n' }]))
     const response = await fetch(base + SKILL_HUB_API.importZip, {
       method: 'POST',
       headers: { 'content-type': 'application/zip' },

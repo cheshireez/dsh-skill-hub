@@ -27,6 +27,39 @@ describe('normalizeRepoInput', () => {
     expect(normalizeRepoInput('https://gitlab.com/a/b')).toBeNull()
     expect(normalizeRepoInput('owner')).toBeNull()
   })
+
+  it('parses tree URLs with a ref and rejects trailing or extra path segments', () => {
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills/tree/main')).toEqual({ owner: 'mattpocock', repo: 'skills', ref: 'main' })
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills/tree/feature/foo')).toEqual({ owner: 'mattpocock', repo: 'skills', ref: 'feature/foo' })
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills/')).toEqual({ owner: 'mattpocock', repo: 'skills' })
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills/blob/main/SKILL.md')).toBeNull()
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills/tree/main/extra')).toEqual({ owner: 'mattpocock', repo: 'skills', ref: 'main/extra' })
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills?tab=readme')).toBeNull()
+    expect(normalizeRepoInput('https://github.com/mattpocock/skills#readme')).toBeNull()
+  })
+
+  it('rejects malformed owner/repo/ref values', () => {
+    for (const bad of [
+      'owner/repo/extra',
+      'own er/repo',
+      'owner/repo?x=1',
+      'owner/..',
+      'owner/repo@',
+      'owner/repo@..',
+      'owner/repo@feat..ure',
+      'owner/repo@main lock',
+      'owner/repo@/main',
+      'owner/repo@-bad',
+      'https://github.com/owner/repo/tree/',
+      'https://github.com/owner/repo/issues/1',
+      'https://github.com/owner@evil/repo',
+      'https://token@github.com/owner/repo',
+      'https://github.com:8443/owner/repo',
+    ]) {
+      expect(normalizeRepoInput(bad), bad).toBeNull()
+    }
+    expect(normalizeRepoInput('owner/repo/')).toEqual({ owner: 'owner', repo: 'repo' })
+  })
 })
 
 describe('repoSlug', () => {

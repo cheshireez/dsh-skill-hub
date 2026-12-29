@@ -5,6 +5,7 @@
 
 import type { JSX } from 'react'
 import type { CatalogSkill } from '../../protocol.ts'
+import { skillIdentityKey } from '../skill-identity.ts'
 import { SkillRow, type SkillRowProps } from './SkillRow.tsx'
 
 export interface SkillRowsProps {
@@ -20,5 +21,5 @@ export function SkillRows(props: SkillRowsProps): JSX.Element {
     : status === 'enabled'
       ? skills.filter((skill) => skill.modelOverride !== true)
       : skills
-  return <>{visible.map((skill) => <SkillRow key={skill.name} skill={skill} {...rowProps} />)}</>
+  return <>{visible.map((skill) => <SkillRow key={skillIdentityKey(skill)} skill={skill} {...rowProps} />)}</>
 }

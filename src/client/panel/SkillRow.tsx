@@ -8,6 +8,7 @@ import type { CatalogSkill, HubConfig } from '../../protocol.ts'
 import type { SkillStatusFilter } from './hooks/useCatalogFlow.ts'
 import { IconTrashOutline16 } from '../icons.tsx'
 import { isDisplayNameDistinct, tt } from '../helpers.ts'
+import { skillIdentityKey } from '../skill-identity.ts'
 import { dotStyle, relativeTimeText } from './format.ts'
 import { sourceLabel } from './source-label.ts'
 import css from './panel.module.css'
@@ -66,6 +67,7 @@ export function shouldOpenMenuUpward(anchor: Element): boolean {
 
 export function SkillRowImpl(props: SkillRowProps): JSX.Element {
   const { skill, uses, hubConfig, busyNames, editMode, tagBusy, duplicateNames, hideSourceBadge, toggle, openDetail, requestDeleteSkill } = props
+  const identityKey = skillIdentityKey(skill)
   const [menuOpen, setMenuOpen] = useState(false)
   /** 打开前定好方向，避免先向下渲染再翻上去的跳动。 */
   const [menuUp, setMenuUp] = useState(false)
@@ -112,7 +114,7 @@ export function SkillRowImpl(props: SkillRowProps): JSX.Element {
               aria-label={tt(skill.modelOverride === true ? 'row.enable' : 'row.disable')}
               title={skill.toggleable === true && !skill.writable ? tt('row.disableProjectHint') : undefined}
               className={css.switch + (skill.modelOverride === true ? '' : ' ' + css.switchOn)}
-              disabled={busyNames.has(skill.name)}
+              disabled={busyNames.has(identityKey)}
               onClick={(event) => { event.stopPropagation(); void toggle(skill, skill.modelOverride === true) }}
             ><span className={css.switchThumb} /></button>
             {skill.modelOverride === true ? <span className={css.badge + ' ' + css.statusLocal} title={tt('row.modelOverrideHint')}>{tt('row.modelOverride')}</span> : null}
@@ -133,14 +135,14 @@ export function SkillRowImpl(props: SkillRowProps): JSX.Element {
         >⋯</button>
         {menuOpen ? <div className={css.menu + (menuUp ? ' ' + css.menuUp : '')} role='menu'>
           <button type='button' role='menuitem' className={css.menuItem} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); void openDetail(skill.name, skill.workspace) }}>{tt('row.detail')}</button>
-          {skill.writable || skill.toggleable === true ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(skill.name) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); void toggle(skill, skill.modelOverride === true) }}>{tt(skill.modelOverride === true ? 'row.enable' : 'row.disable')}</button> : null}
-          {skill.writable ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(skill.name) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); requestDeleteSkill(skill.name) }}>{tt('row.delete')}</button> : null}
+          {skill.writable || skill.toggleable === true ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(identityKey) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); void toggle(skill, skill.modelOverride === true) }}>{tt(skill.modelOverride === true ? 'row.enable' : 'row.disable')}</button> : null}
+          {skill.writable ? <button type='button' role='menuitem' className={css.menuItem} disabled={busyNames.has(identityKey) || tagBusy} onClick={(event) => { event.stopPropagation(); setMenuOpen(false); requestDeleteSkill(skill.name) }}>{tt('row.delete')}</button> : null}
         </div> : null}
       </span>
       {editMode && skill.writable ? <button
         type='button'
         className={css.opBtn + ' ' + css.opDanger + ' ' + css.iconBtn}
-        disabled={busyNames.has(skill.name) || tagBusy}
+        disabled={busyNames.has(identityKey) || tagBusy}
         title={tt('row.delete')}
         aria-label={tt('row.delete')}
         onClick={(event) => { event.stopPropagation(); requestDeleteSkill(skill.name) }}

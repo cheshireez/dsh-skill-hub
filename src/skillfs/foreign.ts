@@ -9,10 +9,9 @@
  * 外部目录一律**只读**，绝不改写 —— 那是别的 agent 的资产。
  *
  * 两个容易踩的坑：
- * - cc-switch 之类的集中管理会把**同一份技能软链到多个 agent 根**（本机实测
- *   Claude Code / Codex / Gemini CLI / OpenCode 的 56 条里只有约 19 个独立文件）。
- *   发现时按 realpath 合并成一条，其余 agent 名放进 `alsoIn`，否则列表膨胀三四倍、
- *   用户勾重了只会得到一串莫名其妙的 skipped。
+ * - 外部根里的顶层技能目录、扁平技能文件或 `SKILL.md` 自身可能是符号链接。
+ *   收编会复制文件，跟随软链等于把任意外部内容带进技能目录 —— 扫描时一律跳过，
+ *   导入入口再用 lstat 做一次防御。整根目录软链仍按 realpath 合并 `alsoIn`。
  * - WorkBuddy 的市场元数据带指向原安装目录的绝对路径与外链，收编后全部失效，
  *   只在**副本**里剥掉（原文件不动）。
  */
@@ -144,6 +143,27 @@ interface ScannedForeign {
   realPath: string
 }
 
+/** Whether a top-level skill directory or discovery file is itself a symlink.
+ *
+ * `scanRoot` uses `stat` (follows links) for discovery, so an external root can
+ * otherwise advertise a symlinked skill; `walk` skips nested symlinks but the
+ * skill root/flat file are copied directly. Golden rule: symlinks are never
+ * followed or imported from foreign agent roots.
+ */
+async function hasSymlinkedDiscovery(entry: { kind: 'directory' | 'flat'; directory: string; path: string }): Promise<boolean> {
+  const symlink = async (path: string): Promise<boolean> => {
+    try {
+      return (await lstat(path)).isSymbolicLink()
+    } catch {
+      return false
+    }
+  }
+  if (entry.kind === 'directory') {
+    return (await symlink(entry.directory)) || (await symlink(entry.path))
+  }
+  return symlink(entry.path)
+}
+
 /**
  * 扫描指定的外部根，并按调用方给的判据标记「目标根已有同名」。
  *
@@ -151,14 +171,16 @@ interface ScannedForeign {
  * 项目级技能收编到 `<projectRoot>/.dsh/skills`。同一个名字在一个根里占了、
  * 在另一个根里没占，是完全不同的两件事。
  *
- * 同源软链按「真实文件路径 + scope + 项目根」合并：cc-switch 这类集中管理会把
- * 一份技能挂到四五个 agent 目录下，不合并的话列表里同一个名字会连出好几行。
- * 合并只针对**同一份真实文件**，内容不同但同名的技能不会被误并。
+ * 符号链接条目（顶层技能目录、扁平文件、SKILL.md 自身）直接跳过：收编是复制，
+ * 不能跟随软链引入外部内容。真实条目按「真实文件路径 + scope + 项目根」合并：
+ * 多个 agent 根若是整目录软链到同一份存储，同一份文件只列一条，其余 agent 放进
+ * `alsoIn`。合并只针对**同一份真实文件**，内容不同但同名的技能不会被误并。
  */
 export async function scanForeignRoots(roots: readonly ForeignRoot[], isExisting: (skill: ForeignSkill) => boolean | Promise<boolean>): Promise<ForeignSkill[]> {
   const scanned: ScannedForeign[] = []
   for (const root of roots) {
     for (const entry of await scanRoot(root.dir)) {
+      if (await hasSymlinkedDiscovery(entry)) continue
       let text: string
       try {
         text = await readFile(entry.path, 'utf8')
@@ -293,6 +315,9 @@ function sanitizeForeignMetadata(relativePath: string, buffer: Buffer): Buffer {
  * 触发同名不可达（issue #16 那一类）。
  */
 export async function importForeignSkill(skill: ForeignSkill, targetRoot: string): Promise<ForeignImportOutcome> {
+  if (await hasSymlinkedDiscovery({ kind: skill.kind, directory: skill.directory, path: skill.path })) {
+    throw new Error('skill is a symbolic link; symlinked skills are not imported')
+  }
   const { files: collected, skippedSymlinks } = await collectForCopy(skill)
   if (collected.length === 0) throw new Error('skill has no files to import')
 
