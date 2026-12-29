@@ -1,6 +1,10 @@
 {
   "compilerOptions": {
     "paths": {
+      "@deepseek-ai/*/client": [
+        "./.dsh-next/node_modules/@deepseek-ai/*/lib/types/client/index.d.ts",
+        "./node_modules/@deepseek-ai/*/lib/types/client/index.d.ts"
+      ],
       "@deepseek-ai/*": [
         "./.dsh-next/node_modules/@deepseek-ai/*",
         "./node_modules/@deepseek-ai/*"

@@ -52,7 +52,11 @@ npm run build       # tsc declarations + tsdown bundles (lib/index.js + lib/clie
 
 ## Before opening a pull request
 
-1. **Typecheck** — `npm run typecheck` must pass.
+1. **Typecheck** — `npm run typecheck` must pass. When a new dsh host line ships, run
+   `npm run typecheck:dsh-next` (stages the next line in `.dsh-next/`, maps both root and
+   `/client` subpath imports into it, and asserts every `@deepseek-ai/...` specifier imported
+   under `src/` resolves inside the staged tree — a silent fallback to `node_modules` makes the
+   check pass without proving anything).
 2. **Tests** — `npm test` must pass; add/adjust tests for any behavior change. Suites sit next to the
    code they cover (`src/*.test.ts`, `src/routes/*.test.ts`) and mirror the real
    route/store/filesystem/provider behavior. The browser half runs in node by default; add a

@@ -16,11 +16,16 @@ import { cpSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, write
 import { join, resolve } from 'node:path'
 
 /** The host line this plugin is checked against. */
-const DEFAULT_REF = '0.3.0-rc.4'
+const DEFAULT_REF = '0.4.0-rc.1'
 
 /** Packages the plugin's type surface actually imports from the host. */
 const PACKAGES = [
   'dsh-client-connection',
+  // dsh 0.4's ui-input-trigger d.ts re-exports its contract from
+  // @deepseek-ai/dsh-client-input-trigger/client without listing it as a
+  // dependency; stage it explicitly (and keep it in devDependencies) or the
+  // re-export degrades to `any` and hides contract drift.
+  'dsh-client-input-trigger',
   'dsh-client-locale',
   'dsh-client-store',
   'dsh-client-ui-input-trigger',
@@ -48,7 +53,7 @@ const specs = PACKAGES.map((name) => `@deepseek-ai/${name}@${ref}`)
 // cordis / schemastery are the peers the staged packages themselves resolve;
 // pin them to what the staged line declares so the check is not skewed by the
 // installed line's copies.
-specs.push('@deepseek-ai/cordis@~4.2.1', '@deepseek-ai/schemastery@~3.20.1')
+specs.push('@deepseek-ai/cordis@~4.3.0', '@deepseek-ai/schemastery@~3.21.0')
 
 execFileSync('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', ...specs], {
   cwd: stage,
