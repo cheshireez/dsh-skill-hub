@@ -6,7 +6,7 @@ import type { SkillDefinition, SkillSummary } from '@deepseek-ai/dsh-skill'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hostTrustFence, makeRoutes, type SkillHubRouteDeps } from './routes.ts'
 import { hashSkillAt } from './skillfs.ts'
-import { lastMarketCheck, lastSourceCheck } from './routes/route-state.ts'
+import { importJobs, lastMarketCheck, lastSourceCheck } from './routes/route-state.ts'
 import { SkillHubStore, STORE_VERSION, statePath } from './store.ts'
 import { SKILL_HUB_API, SKILL_HUB_API_ROOT, SKILL_HUB_WRITE_HEADER, SKILL_HUB_WRITE_VALUE, type CatalogResponse, type ConfigResponse, type ErrorResponse, type ForeignImportResponse, type ForeignListResponse, type HubConfig, type SkillDetail, type ZipImportResponse } from './protocol.ts'
 
@@ -1787,6 +1787,11 @@ describe('skill-hub routes', () => {
       const cancel = new FakeResponse()
       await routeFor(SKILL_HUB_API.repoImportCancel).handler(fakeReq('POST', SKILL_HUB_API.repoImportCancel, { jobId }), cancel as never)
       expect(cancel.status).toBe(200)
+      // Cancelling settles the status immediately, while the aborted download
+      // still removes its temp dir asynchronously; wait for the background task
+      // to unwind before afterEach removes `dir` (a concurrent rm races and can
+      // fail with ENOTEMPTY on Linux).
+      await importJobs.get(jobId)?.finished
       await vi.waitFor(async () => {
         const progress = new FakeResponse()
         await routeFor(SKILL_HUB_API.repoImportProgress).handler(fakeReq('GET', `${SKILL_HUB_API.repoImportProgress}?jobId=${jobId}`), progress as never)

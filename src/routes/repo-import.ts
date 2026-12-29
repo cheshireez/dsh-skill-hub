@@ -175,7 +175,7 @@ export function repoImportRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
         void cleanupLeftoverImportDirs(targetRootEarly).catch(() => {})
 
         // 后台执行，不阻塞响应（选项2：关面板也继续跑，唯有 /cancel 才 abort）
-        void (async () => {
+        const task = (async () => {
           const targetRoot = rootPath('user-dsh', homeOf(deps))
           await mkdir(targetRoot, { recursive: true })
           const defaultTag = await deps.store.getDefaultTag()
@@ -253,6 +253,7 @@ export function repoImportRoutes(deps: SkillHubRouteDeps): RouteSpec[] {
           job.current = undefined
           job.currentFile = undefined
         })
+        job.finished = task
 
         writeJson(res, 200, { ok: true, jobId, total: selected.length, totalBytes } satisfies RepoImportResponse)
       },

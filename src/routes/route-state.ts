@@ -63,6 +63,13 @@ export interface ImportJob {
   createdAt: number
   /** When it reached a terminal status; drives GC after the TTL. */
   settledAt?: number
+  /**
+   * Resolves when the background task has fully unwound (temp-dir cleanup
+   * included). A cancel settles the status immediately, while the aborted
+   * download may still be removing its temp directory; callers that tear down
+   * the target root must await this first.
+   */
+  finished?: Promise<void>
 }
 export const importJobs = new Map<string, ImportJob>()
 export const IMPORT_JOB_TTL_MS = 5 * 60_000
